@@ -23,6 +23,8 @@ import {
   RefreshCw,
   X,
   CloudOff,
+  Plus,
+  Trash2,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -44,6 +46,7 @@ import {
   MONTHS_CATALOG,
   CANAL_LABELS,
   STORES_CATALOG,
+  getEffectiveStores,
   getDaysInMonth,
   getPeriodKey,
   getMonthLabel,
@@ -183,25 +186,45 @@ export default function App() {
         localStorage.getItem(`${STORAGE_KEY_PREFIX}_global`) || 'null'
       );
       if (savedGlobal) {
-        return {
+        const merged = {
           ...INITIAL_CONFIG,
           ...savedGlobal,
-          storeNames: {
-            ...INITIAL_CONFIG.storeNames,
-            ...(savedGlobal.storeNames || {}),
-          },
-          storeCanals: {
-            ...INITIAL_CONFIG.storeCanals,
-            ...(savedGlobal.storeCanals || {}),
-          },
+        };
+        const effStores = getEffectiveStores(merged);
+        const sNames = {};
+        const sCanals = {};
+        effStores.forEach((s) => {
+          sNames[s.id] = s.name;
+          sCanals[s.id] = s.canal;
+        });
+        return {
+          ...merged,
+          storesList: effStores,
+          storeNames: sNames,
+          storeCanals: sCanals,
         };
       }
     } catch (e) {}
     return INITIAL_CONFIG;
   });
 
+  const activeCatalogStores = useMemo(
+    () => getEffectiveStores(config),
+    [config]
+  );
+
   const [records, setRecords] = useState(() => {
     const pKey = getPeriodKey(INITIAL_CONFIG.year, INITIAL_CONFIG.monthNum);
+    let initStores = STORES_CATALOG;
+    try {
+      const savedGlobal = JSON.parse(
+        localStorage.getItem(`${STORAGE_KEY_PREFIX}_global`) || 'null'
+      );
+      if (savedGlobal) {
+        initStores = getEffectiveStores(savedGlobal);
+      }
+    } catch (e) {}
+
     try {
       const savedPeriod = JSON.parse(
         localStorage.getItem(`${STORAGE_KEY_PREFIX}_${pKey}`) || 'null'
@@ -210,11 +233,16 @@ export default function App() {
         return normalizeStoreRecords(
           savedPeriod.records,
           INITIAL_CONFIG.year,
-          INITIAL_CONFIG.monthNum
+          INITIAL_CONFIG.monthNum,
+          initStores
         );
       }
     } catch (e) {}
-    return createEmptyStoreRecords(INITIAL_CONFIG.year, INITIAL_CONFIG.monthNum);
+    return createEmptyStoreRecords(
+      INITIAL_CONFIG.year,
+      INITIAL_CONFIG.monthNum,
+      initStores
+    );
   });
 
   const [eventsMap, setEventsMap] = useState(() => {
@@ -256,12 +284,16 @@ export default function App() {
   const [cutoffDay, setCutoffDay] = useState(27);
   const [canalFilter, setCanalFilter] = useState('ALL'); // 'ALL' | 'FQ' | 'Q'
   const [storeFilter, setStoreFilter] = useState('ALL');
-  const [capturaStore, setCapturaStore] = useState(STORES_CATALOG[0].id);
+  const [capturaStore, setCapturaStore] = useState(
+    () => activeCatalogStores[0]?.id || 'FQ043'
+  );
   const [storeTabFilter, setStoreTabFilter] = useState('ALL');
   const [rankingIndicator, setRankingIndicator] = useState('sales');
 
   // Formulario rápido en Venta por Tienda
-  const [quickStore, setQuickStore] = useState(STORES_CATALOG[0].id);
+  const [quickStore, setQuickStore] = useState(
+    () => activeCatalogStores[0]?.id || 'FQ043'
+  );
   const [quickDay, setQuickDay] = useState(1);
   const [quickOperated, setQuickOperated] = useState(true);
   const [quickSales, setQuickSales] = useState('');
@@ -272,6 +304,13 @@ export default function App() {
   const [quickUnitsLY, setQuickUnitsLY] = useState('');
   const [quickTicketsLY, setQuickTicketsLY] = useState('');
   const [quickTrafficLY, setQuickTrafficLY] = useState('');
+
+  // Estados para Agregar / Modificar Tiendas en Parámetros
+  const [newStoreCanal, setNewStoreCanal] = useState('Q');
+  const [newStoreCode, setNewStoreCode] = useState('');
+  const [newStoreName, setNewStoreName] = useState('');
+  const [codeDrafts, setCodeDrafts] = useState({});
+  const [hasUnsavedParams, setHasUnsavedParams] = useState(false);
 
   // Modal de Cargue Masivo desde Excel
   const [bulkModalOpen, setBulkModalOpen] = useState(false);
@@ -296,24 +335,36 @@ export default function App() {
   }, [daysCount, cutoffDay, quickDay]);
 
   const visibleStores = useMemo(() => {
-    return STORES_CATALOG.filter((st) => {
+    return activeCatalogStores.filter((st) => {
       const stCanal = config.storeCanals?.[st.id] || st.canal;
       return canalFilter === 'ALL' || stCanal === canalFilter;
     });
-  }, [canalFilter, config.storeCanals]);
+  }, [activeCatalogStores, canalFilter, config.storeCanals]);
 
   useEffect(() => {
     if (storeFilter !== 'ALL') {
       const stillVisible = visibleStores.some((s) => s.id === storeFilter);
       if (!stillVisible) setStoreFilter('ALL');
     }
-    if (visibleStores.length > 0 && !visibleStores.some((s) => s.id === capturaStore)) {
+    if (
+      visibleStores.length > 0 &&
+      !visibleStores.some((s) => s.id === capturaStore)
+    ) {
       setCapturaStore(visibleStores[0].id);
     }
-    if (visibleStores.length > 0 && !visibleStores.some((s) => s.id === quickStore)) {
+    if (
+      visibleStores.length > 0 &&
+      !visibleStores.some((s) => s.id === quickStore)
+    ) {
       setQuickStore(visibleStores[0].id);
     }
-  }, [visibleStores, storeFilter, capturaStore, quickStore]);
+    if (
+      storeTabFilter !== 'ALL' &&
+      !visibleStores.some((s) => s.id === storeTabFilter)
+    ) {
+      setStoreTabFilter('ALL');
+    }
+  }, [visibleStores, storeFilter, capturaStore, quickStore, storeTabFilter]);
 
   useEffect(() => {
     const arr = records.stores[quickStore] || [];
@@ -348,6 +399,270 @@ export default function App() {
   };
 
   // ============================================================================
+  // GESTIÓN DE TIENDAS EN PARÁMETROS (AGREGAR, MODIFICAR, QUITAR Y GUARDAR)
+  // ============================================================================
+
+  const handleAddStore = (e) => {
+    e.preventDefault();
+    const cleanCode = newStoreCode.trim().toUpperCase().replace(/\s+/g, '');
+    const cleanName = (newStoreName.trim() || cleanCode).trim();
+
+    if (!cleanCode) {
+      showToast('Escribe un código para la tienda (ej. Q003 o FQ052).');
+      return;
+    }
+
+    if (
+      activeCatalogStores.some(
+        (s) => s.id.toUpperCase() === cleanCode.toUpperCase()
+      )
+    ) {
+      showToast(`Ya existe una tienda con el código ${cleanCode}.`);
+      return;
+    }
+
+    const updatedStoresList = [
+      ...activeCatalogStores,
+      { id: cleanCode, canal: newStoreCanal, name: cleanName },
+    ];
+
+    const updatedNames = { ...config.storeNames, [cleanCode]: cleanName };
+    const updatedCanals = { ...config.storeCanals, [cleanCode]: newStoreCanal };
+
+    setConfig((prev) => ({
+      ...prev,
+      storesList: updatedStoresList,
+      storeNames: updatedNames,
+      storeCanals: updatedCanals,
+    }));
+
+    setRecords((prev) => {
+      if (prev.stores[cleanCode]) return prev;
+      const defaultPptos = getDefaultStoreDailyPpto(cleanCode, daysCount);
+      return {
+        ...prev,
+        stores: {
+          ...prev.stores,
+          [cleanCode]: Array.from({ length: daysCount }, (_, idx) => ({
+            day: idx + 1,
+            operated: true,
+            ppto: defaultPptos[idx] || 0,
+            sales: 0,
+            units: 0,
+            tickets: 0,
+            traffic: 0,
+            salesLY: 0,
+            unitsLY: 0,
+            ticketsLY: 0,
+            trafficLY: 0,
+          })),
+        },
+      };
+    });
+
+    setNewStoreCode('');
+    setNewStoreName('');
+    setHasUnsavedParams(true);
+    showToast(
+      `Tienda [${newStoreCanal}] ${cleanName} agregada. Pulsa "Guardar cambios" para confirmar.`
+    );
+  };
+
+  const handleRemoveStore = (storeId) => {
+    if (activeCatalogStores.length <= 1) {
+      showToast('Debe quedar al menos una tienda activa en la zona.');
+      return;
+    }
+    const storeLabel = config.storeNames?.[storeId] || storeId;
+    setConfirmModal({
+      title: `Quitar tienda ${storeLabel} (${storeId})`,
+      message: `Se quitará la tienda "${storeLabel}" (${storeId}) del listado de la zona. Podrás volver a agregarla más adelante si lo necesitas.`,
+      confirmText: 'Quitar tienda',
+      type: 'danger',
+      onConfirm: () => {
+        const updatedStoresList = activeCatalogStores.filter(
+          (s) => s.id !== storeId
+        );
+        const updatedNames = { ...config.storeNames };
+        const updatedCanals = { ...config.storeCanals };
+        delete updatedNames[storeId];
+        delete updatedCanals[storeId];
+
+        setConfig((prev) => ({
+          ...prev,
+          storesList: updatedStoresList,
+          storeNames: updatedNames,
+          storeCanals: updatedCanals,
+        }));
+
+        setRecords((prev) => {
+          const nextStores = { ...prev.stores };
+          delete nextStores[storeId];
+          return { ...prev, stores: nextStores };
+        });
+
+        setConfirmModal(null);
+        setHasUnsavedParams(true);
+        showToast(
+          `Tienda ${storeLabel} quitada. Pulsa "Guardar cambios" para confirmar.`
+        );
+      },
+    });
+  };
+
+  const handleUpdateStoreCanal = (storeId, newCanal) => {
+    const updatedStoresList = activeCatalogStores.map((s) =>
+      s.id === storeId ? { ...s, canal: newCanal } : s
+    );
+    setConfig((prev) => ({
+      ...prev,
+      storesList: updatedStoresList,
+      storeCanals: {
+        ...prev.storeCanals,
+        [storeId]: newCanal,
+      },
+    }));
+    setHasUnsavedParams(true);
+  };
+
+  const handleUpdateStoreName = (storeId, newName) => {
+    const updatedStoresList = activeCatalogStores.map((s) =>
+      s.id === storeId ? { ...s, name: newName } : s
+    );
+    setConfig((prev) => ({
+      ...prev,
+      storesList: updatedStoresList,
+      storeNames: {
+        ...prev.storeNames,
+        [storeId]: newName,
+      },
+    }));
+    setHasUnsavedParams(true);
+  };
+
+  const handleCommitStoreCodeRename = (oldId) => {
+    const draft = codeDrafts[oldId];
+    if (draft === undefined) return;
+
+    const cleanNewId = draft.trim().toUpperCase().replace(/\s+/g, '');
+    setCodeDrafts((prev) => {
+      const copy = { ...prev };
+      delete copy[oldId];
+      return copy;
+    });
+
+    if (!cleanNewId || cleanNewId === oldId) return;
+
+    if (
+      activeCatalogStores.some(
+        (s) => s.id.toUpperCase() === cleanNewId.toUpperCase()
+      )
+    ) {
+      showToast(`El código ${cleanNewId} ya está en uso por otra tienda.`);
+      return;
+    }
+
+    const currentName = config.storeNames?.[oldId] || oldId;
+    const currentCanal = config.storeCanals?.[oldId] || 'Q';
+    const nextName =
+      currentName.toUpperCase() === oldId.toUpperCase()
+        ? cleanNewId
+        : currentName;
+
+    const updatedStoresList = activeCatalogStores.map((s) =>
+      s.id === oldId
+        ? { id: cleanNewId, canal: currentCanal, name: nextName }
+        : s
+    );
+
+    const updatedNames = { ...config.storeNames };
+    const updatedCanals = { ...config.storeCanals };
+    delete updatedNames[oldId];
+    delete updatedCanals[oldId];
+    updatedNames[cleanNewId] = nextName;
+    updatedCanals[cleanNewId] = currentCanal;
+
+    setConfig((prev) => ({
+      ...prev,
+      storesList: updatedStoresList,
+      storeNames: updatedNames,
+      storeCanals: updatedCanals,
+    }));
+
+    setRecords((prev) => {
+      const nextStores = { ...prev.stores };
+      const existingRows = nextStores[oldId];
+      delete nextStores[oldId];
+      if (existingRows) {
+        nextStores[cleanNewId] = existingRows;
+      }
+      return { ...prev, stores: nextStores };
+    });
+
+    if (capturaStore === oldId) setCapturaStore(cleanNewId);
+    if (quickStore === oldId) setQuickStore(cleanNewId);
+    if (storeFilter === oldId) setStoreFilter(cleanNewId);
+    if (storeTabFilter === oldId) setStoreTabFilter(cleanNewId);
+
+    setHasUnsavedParams(true);
+    showToast(`Código actualizado de ${oldId} a ${cleanNewId}.`);
+  };
+
+  const handleSaveAllParams = async () => {
+    const cleanStoresList = activeCatalogStores.map((st) => {
+      const name = (config.storeNames?.[st.id] || st.name || st.id).trim() || st.id;
+      const canal = config.storeCanals?.[st.id] || st.canal || 'Q';
+      return { id: st.id, canal, name };
+    });
+
+    const cleanNames = {};
+    const cleanCanals = {};
+    cleanStoresList.forEach((s) => {
+      cleanNames[s.id] = s.name;
+      cleanCanals[s.id] = s.canal;
+    });
+
+    const nextConfig = {
+      ...config,
+      storesList: cleanStoresList,
+      storeNames: cleanNames,
+      storeCanals: cleanCanals,
+    };
+
+    setConfig(nextConfig);
+    setHasUnsavedParams(false);
+
+    try {
+      localStorage.setItem(
+        `${STORAGE_KEY_PREFIX}_global`,
+        JSON.stringify({
+          zoneCode: nextConfig.zoneCode,
+          zoneName: nextConfig.zoneName,
+          channel: nextConfig.channel,
+          leader: nextConfig.leader,
+          targetConversion: nextConfig.targetConversion,
+          targetAPF: nextConfig.targetAPF,
+          targetPPF: nextConfig.targetPPF,
+          storesList: cleanStoresList,
+          storeNames: cleanNames,
+          storeCanals: cleanCanals,
+        })
+      );
+    } catch (e) {}
+
+    const synced = await forceSyncNow();
+    if (synced) {
+      showToast(
+        `¡Guardado! ${cleanStoresList.length} tiendas y parámetros sincronizados en este equipo y en la nube.`
+      );
+    } else {
+      showToast(
+        `Guardado localmente (${cleanStoresList.length} tiendas). Revisa la conexión a Firebase para sincronizar entre dispositivos.`
+      );
+    }
+  };
+
+  // ============================================================================
   // CARGUE MASIVO DESDE EXCEL (PREVISUALIZACIÓN Y APLICACIÓN)
   // ============================================================================
 
@@ -355,16 +670,16 @@ export default function App() {
     if (!bulkModalOpen) return null;
     return parseBulkMatrixFromExcel(
       bulkRawText,
-      STORES_CATALOG,
+      activeCatalogStores,
       config.storeNames,
       daysCount
     );
-  }, [bulkModalOpen, bulkRawText, config.storeNames, daysCount]);
+  }, [bulkModalOpen, bulkRawText, activeCatalogStores, config.storeNames, daysCount]);
 
   const handleDownloadBulkTemplate = () => {
     const dayHeaders = Array.from({ length: daysCount }, (_, i) => `Dia_${i + 1}`);
     const header = ['Codigo_Tienda', 'Nombre_Tienda', ...dayHeaders].join(';');
-    const rows = STORES_CATALOG.map((st) => {
+    const rows = activeCatalogStores.map((st) => {
       const storeRows = records.stores[st.id] || [];
       const vals = Array.from({ length: daysCount }, (_, idx) => {
         const v = storeRows[idx]?.[bulkField] ?? 0;
@@ -391,7 +706,8 @@ export default function App() {
       Object.entries(bulkPreview.updatesByStore).forEach(([storeId, daysMap]) => {
         const currentArr =
           nextStores[storeId] ||
-          createEmptyStoreRecords(config.year, config.monthNum).stores[storeId];
+          createEmptyStoreRecords(config.year, config.monthNum, activeCatalogStores)
+            .stores[storeId];
         nextStores[storeId] = currentArr.map((row) => {
           if (daysMap[row.day] !== undefined) {
             return {
@@ -433,12 +749,13 @@ export default function App() {
       onConfirm: () => {
         setRecords((prev) => {
           const nextStores = {};
-          STORES_CATALOG.forEach((st, sIdx) => {
+          activeCatalogStores.forEach((st, sIdx) => {
             const stCanal = config.storeCanals?.[st.id] || st.canal;
             const hasTrafficSensor = stCanal !== 'FQ';
             const existingRows =
               prev.stores[st.id] ||
-              createEmptyStoreRecords(config.year, config.monthNum).stores[st.id];
+              createEmptyStoreRecords(config.year, config.monthNum, activeCatalogStores)
+                .stores[st.id];
             const defaultPptos = getDefaultStoreDailyPpto(st.id, daysCount);
 
             nextStores[st.id] = existingRows.map((row, d) => {
@@ -508,10 +825,11 @@ export default function App() {
       onConfirm: () => {
         setRecords((prev) => {
           const nextStores = {};
-          STORES_CATALOG.forEach((st) => {
+          activeCatalogStores.forEach((st) => {
             const current =
               prev.stores[st.id] ||
-              createEmptyStoreRecords(config.year, config.monthNum).stores[st.id];
+              createEmptyStoreRecords(config.year, config.monthNum, activeCatalogStores)
+                .stores[st.id];
             nextStores[st.id] = current.map((r) => ({
               ...r,
               operated: true,
@@ -534,7 +852,7 @@ export default function App() {
   };
 
   const handleExportCSV = () => {
-    const storeHeaders = STORES_CATALOG.flatMap((st) => [
+    const storeHeaders = activeCatalogStores.flatMap((st) => [
       `${st.id} Ppto`,
       `${st.id} Venta`,
       `${st.id} Unidades`,
@@ -567,7 +885,7 @@ export default function App() {
       let zoneSales = 0;
       let zoneSalesLY = 0;
 
-      const storeCells = STORES_CATALOG.flatMap((st) => {
+      const storeCells = activeCatalogStores.flatMap((st) => {
         const r = records.stores[st.id]?.[d] || {
           ppto: 0,
           sales: 0,
@@ -638,21 +956,31 @@ export default function App() {
         if (parsed?.records?.stores) {
           const targetYear = parsed.config?.year || config.year;
           const targetMonth = parsed.config?.monthNum || config.monthNum;
+          let importedStores = activeCatalogStores;
           if (parsed.config) {
+            importedStores = getEffectiveStores(parsed.config);
+            const sNames = {};
+            const sCanals = {};
+            importedStores.forEach((s) => {
+              sNames[s.id] = s.name;
+              sCanals[s.id] = s.canal;
+            });
             setConfig({
               ...INITIAL_CONFIG,
               ...parsed.config,
-              storeNames: {
-                ...INITIAL_CONFIG.storeNames,
-                ...(parsed.config.storeNames || {}),
-              },
-              storeCanals: {
-                ...INITIAL_CONFIG.storeCanals,
-                ...(parsed.config.storeCanals || {}),
-              },
+              storesList: importedStores,
+              storeNames: sNames,
+              storeCanals: sCanals,
             });
           }
-          setRecords(normalizeStoreRecords(parsed.records, targetYear, targetMonth));
+          setRecords(
+            normalizeStoreRecords(
+              parsed.records,
+              targetYear,
+              targetMonth,
+              importedStores
+            )
+          );
           if (parsed.eventsMap) setEventsMap(parsed.eventsMap);
           showToast('Respaldo JSON restaurado y sincronizado en Firebase.');
         } else {
@@ -793,7 +1121,6 @@ export default function App() {
         ? visibleStores.filter((s) => s.id === storeFilter)
         : visibleStores;
 
-    // Determinar si en la vista actual hay tiendas con sensor de tráfico (canal !== 'FQ')
     const sensorStores = activeStores.filter(
       (s) => (config.storeCanals?.[s.id] || s.canal) !== 'FQ'
     );
@@ -822,12 +1149,10 @@ export default function App() {
       let ticketsLY = 0;
       let trafficLY = 0;
 
-      // Acumuladores exclusivos de tiendas con sensor (Q) para no distorsionar conversión
       let sensorSales = 0;
       let sensorTickets = 0;
       let sensorTraffic = 0;
 
-      // Acumuladores de tiendas sin sensor (FQ)
       let noSensorSales = 0;
       let noSensorTickets = 0;
 
@@ -973,7 +1298,6 @@ export default function App() {
     const lyTicketsCutoff = sliceToCutoff.reduce((acc, d) => acc + d.ticketsLY, 0);
     const lyTrafficCutoff = sliceToCutoff.reduce((acc, d) => acc + d.trafficLY, 0);
 
-    // Tráfico y facturas LY solo de tiendas con sensor
     let lySensorTicketsCutoff = 0;
     let lySensorTrafficCutoff = 0;
     sensorStores.forEach((st) => {
@@ -1262,9 +1586,8 @@ export default function App() {
     const avgSalesPerStore =
       visibleStores.length > 0 ? totalScopeSalesCutoff / visibleStores.length : 0;
 
-    // Alertas de captura: en tiendas FQ NO se exige tráfico (tráfico = 0 es normal)
     const warnings = [];
-    STORES_CATALOG.forEach((st) => {
+    activeCatalogStores.forEach((st) => {
       const stCanal = config.storeCanals?.[st.id] || st.canal;
       const hasSensor = stCanal !== 'FQ';
       const storeLabel = config.storeNames[st.id] || st.id;
@@ -1346,6 +1669,7 @@ export default function App() {
     effectiveCutoffDay,
     storeFilter,
     visibleStores,
+    activeCatalogStores,
     daysCount,
   ]);
 
@@ -1550,7 +1874,9 @@ export default function App() {
           onChange={(e) => setCanalFilter(e.target.value)}
           className="w-full bg-transparent text-slate-950 font-extrabold text-xs sm:text-sm text-center focus:outline-none cursor-pointer"
         >
-          <option value="ALL">Todos (FQ + Q · {STORES_CATALOG.length} tiendas)</option>
+          <option value="ALL">
+            Todos (FQ + Q · {activeCatalogStores.length} tiendas)
+          </option>
           <option value="FQ">FQ · Franquicia Quest (Sin sensor tráfico)</option>
           <option value="Q">Q · Quest (Con sensor tráfico)</option>
         </select>
@@ -1648,7 +1974,7 @@ export default function App() {
                   Cargue Masivo desde Excel · {activeMonthName} {config.year} ({daysCount} días)
                 </h3>
                 <p className="text-xs text-slate-300 mt-0.5">
-                  Copia tu tabla en Excel (tiendas en filas × días 1 al {daysCount} en columnas, o viceversa) y pégala abajo.
+                  Copia tu tabla en Excel (tiendas en filas × días 1 al {daysCount} en columnas) y pégala abajo.
                 </p>
               </div>
               <button
@@ -2540,16 +2866,14 @@ export default function App() {
               </div>
             </div>
 
-            {/* ================================================================
-                CURVAS DE TENDENCIA DIARIA: CADA GRÁFICO APARTE EN ANCHO COMPLETO
-               ================================================================ */}
+            {/* CURVAS DE TENDENCIA DIARIA: CADA GRÁFICO APARTE EN ANCHO COMPLETO */}
             <div className="space-y-4">
               <div className="bg-slate-200/80 text-[#0F172A] px-4 py-2 rounded-lg font-extrabold text-xs sm:text-sm uppercase tracking-wider border border-slate-300">
                 COMPORTAMIENTO DIARIO DE KPIs (CURVA DE TENDENCIA)
               </div>
 
               <div className="grid grid-cols-1 gap-4">
-                {/* 1. CONVERSIÓN (%) — ANCHO COMPLETO */}
+                {/* 1. CONVERSIÓN (%) */}
                 <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
                   <div className="flex flex-wrap items-center justify-center gap-2 mb-3">
                     <h3 className="text-center text-base font-extrabold text-slate-950">
@@ -2615,7 +2939,7 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* 2. APF (ARTÍCULOS POR FACTURA) — APARTE EN ANCHO COMPLETO */}
+                {/* 2. APF (ARTÍCULOS POR FACTURA) */}
                 <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
                   <h3 className="text-center text-base font-extrabold text-slate-950 mb-3">
                     Tendencia diaria: APF (Artículos por factura)
@@ -2673,7 +2997,7 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* 3. PPF (PROMEDIO POR FACTURA $) — APARTE EN ANCHO COMPLETO */}
+                {/* 3. PPF (PROMEDIO POR FACTURA $) */}
                 <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
                   <h3 className="text-center text-base font-extrabold text-slate-950 mb-3">
                     Tendencia diaria: PPF (Promedio por factura $)
@@ -3774,7 +4098,9 @@ export default function App() {
                   onChange={(e) => setCanalFilter(e.target.value)}
                   className="w-full bg-transparent text-slate-950 font-extrabold text-xs sm:text-sm text-center focus:outline-none cursor-pointer"
                 >
-                  <option value="ALL">Todos (FQ + Q · {STORES_CATALOG.length} tiendas)</option>
+                  <option value="ALL">
+                    Todos (FQ + Q · {activeCatalogStores.length} tiendas)
+                  </option>
                   <option value="FQ">FQ · Franquicia Quest (Sin sensor tráfico)</option>
                   <option value="Q">Q · Quest (Con sensor tráfico)</option>
                 </select>
@@ -4724,29 +5050,62 @@ export default function App() {
         )}
 
         {/* ====================================================================
-            PESTAÑA 6: PARÁMETROS
+            PESTAÑA 6: PARÁMETROS (AGREGAR, MODIFICAR, QUITAR Y GUARDAR TIENDAS)
            ==================================================================== */}
         {activeTab === 'parametros' && (
           <div className="space-y-6">
-            <div className="bg-[#0F172A] text-white px-5 py-4 rounded-xl shadow-xs">
-              <h2 className="text-base sm:text-lg font-extrabold uppercase">
-                PARÁMETROS GENERALES · ZONA, TIENDAS (FQ Y Q), FESTIVOS Y EVENTOS COMERCIALES
-              </h2>
+            <div className="bg-[#0F172A] text-white px-5 py-4 rounded-xl shadow-xs flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base sm:text-lg font-extrabold uppercase">
+                  PARÁMETROS GENERALES · ZONA, TIENDAS (FQ Y Q) Y EVENTOS COMERCIALES
+                </h2>
+                <p className="text-xs text-slate-300 mt-0.5">
+                  Agrega, modifica o quita tiendas de la zona y pulsa "Guardar cambios" para mantenerlas guardadas.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleSaveAllParams}
+                className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold text-white shadow-md transition-all cursor-pointer ${
+                  hasUnsavedParams
+                    ? 'bg-emerald-600 hover:bg-emerald-700 ring-2 ring-emerald-300'
+                    : 'bg-[#0284C7] hover:bg-sky-700'
+                }`}
+              >
+                <Save className="w-4 h-4" />
+                <span>
+                  {hasUnsavedParams
+                    ? 'Guardar cambios pendientes'
+                    : 'Guardar cambios'}
+                </span>
+              </button>
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-5 space-y-4">
-                <h3 className="text-sm font-extrabold uppercase text-[#0F172A] border-b border-slate-200 pb-2">
-                  Identificación de Zona y Puntos de Venta ({STORES_CATALOG.length} Tiendas · FQ y Q)
-                </h3>
+              <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-5 space-y-5">
+                <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                  <h3 className="text-sm font-extrabold uppercase text-[#0F172A]">
+                    Identificación de Zona y Puntos de Venta ({activeCatalogStores.length} Tiendas)
+                  </h3>
+                  {hasUnsavedParams && (
+                    <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
+                      Cambios sin confirmar
+                    </span>
+                  )}
+                </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
+                {/* DATOS GENERALES DE ZONA */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
                   <div>
                     <label className="block text-xs font-bold text-slate-950 mb-1">Código Zona</label>
                     <input
                       type="text"
                       value={config.zoneCode}
-                      onChange={(e) => setConfig({ ...config, zoneCode: e.target.value })}
+                      onChange={(e) => {
+                        setConfig({ ...config, zoneCode: e.target.value });
+                        setHasUnsavedParams(true);
+                      }}
                       className="w-full px-3 py-2 bg-sky-50/60 border border-sky-200 rounded-lg font-bold text-slate-950"
                     />
                   </div>
@@ -4755,7 +5114,10 @@ export default function App() {
                     <input
                       type="text"
                       value={config.zoneName}
-                      onChange={(e) => setConfig({ ...config, zoneName: e.target.value })}
+                      onChange={(e) => {
+                        setConfig({ ...config, zoneName: e.target.value });
+                        setHasUnsavedParams(true);
+                      }}
                       className="w-full px-3 py-2 bg-sky-50/60 border border-sky-200 rounded-lg font-bold text-slate-950"
                     />
                   </div>
@@ -4764,7 +5126,10 @@ export default function App() {
                     <input
                       type="text"
                       value={config.channel}
-                      onChange={(e) => setConfig({ ...config, channel: e.target.value })}
+                      onChange={(e) => {
+                        setConfig({ ...config, channel: e.target.value });
+                        setHasUnsavedParams(true);
+                      }}
                       className="w-full px-3 py-2 bg-sky-50/60 border border-sky-200 rounded-lg font-bold text-slate-950"
                     />
                   </div>
@@ -4773,58 +5138,162 @@ export default function App() {
                     <input
                       type="text"
                       value={config.leader}
-                      onChange={(e) => setConfig({ ...config, leader: e.target.value })}
+                      onChange={(e) => {
+                        setConfig({ ...config, leader: e.target.value });
+                        setHasUnsavedParams(true);
+                      }}
                       className="w-full px-3 py-2 bg-sky-50/60 border border-sky-200 rounded-lg font-bold text-slate-950"
                     />
                   </div>
+                </div>
 
-                  {STORES_CATALOG.map((st, idx) => (
-                    <div
-                      key={st.id}
-                      className="col-span-1 sm:col-span-2 grid grid-cols-12 gap-2 items-end"
-                    >
-                      <div className="col-span-4">
-                        <label className="block text-[11px] font-bold text-slate-950 mb-1">
-                          Canal ({st.id})
-                        </label>
-                        <select
-                          value={config.storeCanals?.[st.id] || st.canal}
-                          onChange={(e) =>
-                            setConfig({
-                              ...config,
-                              storeCanals: {
-                                ...config.storeCanals,
-                                [st.id]: e.target.value,
-                              },
-                            })
-                          }
-                          className="w-full px-2.5 py-2 bg-sky-50/60 border border-sky-200 rounded-lg font-bold text-xs text-slate-950"
-                        >
-                          <option value="FQ">FQ (Franquicia Quest)</option>
-                          <option value="Q">Q (Quest)</option>
-                        </select>
-                      </div>
-                      <div className="col-span-8">
-                        <label className="block text-[11px] font-bold text-slate-950 mb-1">
-                          Tienda {idx + 1} ({st.id})
-                        </label>
+                {/* FORMULARIO PARA AGREGAR NUEVA TIENDA */}
+                <form
+                  onSubmit={handleAddStore}
+                  className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5"
+                >
+                  <div className="text-xs font-extrabold uppercase text-[#0F172A]">
+                    + Agregar Nueva Tienda a la Zona
+                  </div>
+                  <div className="grid grid-cols-12 gap-2 items-end">
+                    <div className="col-span-4">
+                      <label className="block text-[11px] font-bold text-slate-950 mb-1">
+                        Canal
+                      </label>
+                      <select
+                        value={newStoreCanal}
+                        onChange={(e) => setNewStoreCanal(e.target.value)}
+                        className="w-full px-2 py-2 bg-white border border-slate-300 rounded-lg text-xs font-bold text-slate-950"
+                      >
+                        <option value="FQ">FQ (Franquicia)</option>
+                        <option value="Q">Q (Quest)</option>
+                      </select>
+                    </div>
+                    <div className="col-span-3">
+                      <label className="block text-[11px] font-bold text-slate-950 mb-1">
+                        Código
+                      </label>
+                      <input
+                        type="text"
+                        value={newStoreCode}
+                        onChange={(e) => setNewStoreCode(e.target.value)}
+                        placeholder="Ej. Q003"
+                        className="w-full px-2.5 py-2 bg-white border border-slate-300 rounded-lg text-xs font-bold uppercase text-slate-950"
+                      />
+                    </div>
+                    <div className="col-span-5">
+                      <label className="block text-[11px] font-bold text-slate-950 mb-1">
+                        Nombre Tienda
+                      </label>
+                      <div className="flex gap-1.5">
                         <input
                           type="text"
-                          value={config.storeNames[st.id] || st.name}
-                          onChange={(e) =>
-                            setConfig({
-                              ...config,
-                              storeNames: {
-                                ...config.storeNames,
-                                [st.id]: e.target.value,
-                              },
-                            })
-                          }
-                          className="w-full px-3 py-2 bg-sky-50/60 border border-sky-200 rounded-lg font-bold text-xs text-slate-950"
+                          value={newStoreName}
+                          onChange={(e) => setNewStoreName(e.target.value)}
+                          placeholder="Ej. Q180"
+                          className="w-full px-2.5 py-2 bg-white border border-slate-300 rounded-lg text-xs font-bold text-slate-950"
                         />
+                        <button
+                          type="submit"
+                          title="Agregar tienda"
+                          className="px-3 py-2 rounded-lg bg-[#059669] hover:bg-emerald-700 text-white font-extrabold text-xs inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                        >
+                          <Plus className="w-4 h-4" />
+                          <span>Agregar</span>
+                        </button>
                       </div>
                     </div>
-                  ))}
+                  </div>
+                </form>
+
+                {/* LISTADO EDITABLE DE TIENDAS ACTIVAS */}
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between text-[11px] font-extrabold uppercase text-slate-700 px-1">
+                    <span>Tiendas activas ({activeCatalogStores.length})</span>
+                    <span>Canal · Código · Nombre · Quitar</span>
+                  </div>
+
+                  <div className="space-y-2 max-h-[460px] overflow-y-auto pr-1">
+                    {activeCatalogStores.map((st, idx) => {
+                      const codeInputVal =
+                        codeDrafts[st.id] !== undefined ? codeDrafts[st.id] : st.id;
+                      return (
+                        <div
+                          key={st.id}
+                          className="grid grid-cols-12 gap-2 items-center p-2 rounded-lg bg-slate-50/70 border border-slate-200"
+                        >
+                          <div className="col-span-4">
+                            <select
+                              value={config.storeCanals?.[st.id] || st.canal}
+                              onChange={(e) =>
+                                handleUpdateStoreCanal(st.id, e.target.value)
+                              }
+                              className="w-full px-2 py-1.5 bg-sky-50 border border-sky-200 rounded-lg font-bold text-xs text-slate-950"
+                            >
+                              <option value="FQ">FQ (Franquicia)</option>
+                              <option value="Q">Q (Quest)</option>
+                            </select>
+                          </div>
+
+                          <div className="col-span-3">
+                            <input
+                              type="text"
+                              value={codeInputVal}
+                              onChange={(e) =>
+                                setCodeDrafts((prev) => ({
+                                  ...prev,
+                                  [st.id]: e.target.value,
+                                }))
+                              }
+                              onBlur={() => handleCommitStoreCodeRename(st.id)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  handleCommitStoreCodeRename(st.id);
+                                }
+                              }}
+                              title={`Tienda #${idx + 1}: edita el código y sal del campo para aplicar`}
+                              className="w-full px-2 py-1.5 bg-white border border-slate-300 rounded-lg font-extrabold text-xs uppercase text-slate-950"
+                            />
+                          </div>
+
+                          <div className="col-span-4">
+                            <input
+                              type="text"
+                              value={config.storeNames[st.id] ?? st.name}
+                              onChange={(e) =>
+                                handleUpdateStoreName(st.id, e.target.value)
+                              }
+                              placeholder="Nombre tienda"
+                              className="w-full px-2.5 py-1.5 bg-sky-50 border border-sky-200 rounded-lg font-bold text-xs text-slate-950"
+                            />
+                          </div>
+
+                          <div className="col-span-1 flex justify-end">
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveStore(st.id)}
+                              title={`Quitar tienda ${config.storeNames[st.id] || st.id}`}
+                              className="p-1.5 rounded-lg text-slate-500 hover:text-[#E11D48] hover:bg-rose-50 transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div className="pt-2 flex justify-end">
+                    <button
+                      type="button"
+                      onClick={handleSaveAllParams}
+                      className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-extrabold bg-[#0F172A] hover:bg-slate-800 text-white cursor-pointer"
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      <span>Guardar cambios de tiendas</span>
+                    </button>
+                  </div>
                 </div>
               </div>
 
