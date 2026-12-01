@@ -13,6 +13,41 @@ import {
 const FIRESTORE_COLLECTION = 'zona_fq_q_dashboard';
 const GLOBAL_DOC_ID = 'global_config';
 
+function formatFirebaseError(err) {
+  const code = err?.code || '';
+  const rawMsg = err?.message || 'Error desconocido de Firebase';
+
+  if (code === 'permission-denied' || rawMsg.includes('Missing or insufficient permissions')) {
+    return {
+      code: 'permission-denied',
+      short: 'Permiso denegado en Firestore',
+      detail:
+        'Las reglas de seguridad de Cloud Firestore están bloqueando la lectura/escritura (o expiró el modo prueba de 30 días).',
+    };
+  }
+  if (code === 'not-found' || rawMsg.includes('NOT_FOUND')) {
+    return {
+      code: 'not-found',
+      short: 'Base Firestore no creada',
+      detail:
+        'Aún no se ha creado la base de datos Cloud Firestore en tu proyecto de Firebase Console.',
+    };
+  }
+  if (code === 'unavailable' || rawMsg.includes('offline')) {
+    return {
+      code: 'unavailable',
+      short: 'Sin respuesta de servidor Firebase',
+      detail:
+        'No se pudo alcanzar el servidor de Firestore. Verifica tu internet o bloqueadores de red.',
+    };
+  }
+  return {
+    code: code || 'unknown',
+    short: 'Error de conexión Firebase',
+    detail: rawMsg,
+  };
+}
+
 function extractGlobalConfig(cfg) {
   return {
     zoneCode: cfg.zoneCode || INITIAL_CONFIG.zoneCode,
@@ -51,7 +86,8 @@ export function useCloudSync({
 }) {
   const [syncStatus, setSyncStatus] = useState('connecting'); // 'connecting' | 'synced' | 'saving' | 'offline' | 'error'
   const [lastSyncTime, setLastSyncTime] = useState(null);
-  const [syncError, setSyncError] = useState(null);
+  const [syncError, setSyncError] = useState(null); // { code, short, detail } | null
+  const [authAttempted, setAuthAttempted] = useState(false);
 
   const clientIdRef = useRef(
     `dev_${Math.random().toString(36).slice(2, 10)}_${Date.now().toString(36)}`
@@ -61,7 +97,6 @@ export function useCloudSync({
   const localPeriodStorageKey = `${STORAGE_KEY_PREFIX}_${periodKey}`;
   const localGlobalStorageKey = `${STORAGE_KEY_PREFIX}_global`;
 
-  // Refs para evitar ciclos infinitos entre onSnapshot y useEffect de guardado
   const globalReadyRef = useRef(false);
   const periodReadyRef = useRef(false);
   const lastGlobalHashRef = useRef('');
@@ -89,7 +124,28 @@ export function useCloudSync({
     };
   }, [config, records, eventsMap, periodKey]);
 
-  // Monitor de conexión de red del navegador
+  // Intentar sesión anónima silenciosa por si las reglas de Firestore piden request.auth != null
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const authMod = await import('firebase/auth');
+        const auth = authMod.getAuth();
+        if (!auth.currentUser) {
+          await authMod.signInAnonymously(auth);
+        }
+      } catch (e) {
+        // Si Authentication anónimo no está habilitado, continuamos directo con Firestore
+      } finally {
+        if (!cancelled) setAuthAttempted(true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Monitor de red del navegador
   useEffect(() => {
     const handleOnline = () => {
       setSyncStatus((prev) => (prev === 'offline' ? 'connecting' : prev));
@@ -109,9 +165,14 @@ export function useCloudSync({
   // 1. SUSCRIPCIÓN EN TIEMPO REAL A CONFIGURACIÓN GLOBAL (TIENDAS FQ/Q Y METAS)
   // ============================================================================
   useEffect(() => {
+    if (!authAttempted) return;
     if (!db) {
       setSyncStatus('error');
-      setSyncError('Firebase no inicializado');
+      setSyncError({
+        code: 'no-db',
+        short: 'Firebase no inicializado',
+        detail: 'Revisa las variables de configuración en src/firebase.js.',
+      });
       return;
     }
 
@@ -152,7 +213,6 @@ export function useCloudSync({
           setSyncStatus('synced');
           setSyncError(null);
         } else {
-          // Primer arranque: subir configuración global inicial a Firebase
           const initialGlobal = extractGlobalConfig(latestDataRef.current.config);
           const hash = stableHash(initialGlobal);
           lastGlobalHashRef.current = hash;
@@ -176,18 +236,18 @@ export function useCloudSync({
             })
             .catch((err) => {
               setSyncStatus('error');
-              setSyncError(err?.message || 'Error de permisos en Firebase');
+              setSyncError(formatFirebaseError(err));
             });
         }
       },
       (err) => {
         setSyncStatus('error');
-        setSyncError(err?.message || 'Sin acceso a Firestore');
+        setSyncError(formatFirebaseError(err));
       }
     );
 
     return () => unsubscribe();
-  }, [setConfig, localGlobalStorageKey]);
+  }, [authAttempted, setConfig, localGlobalStorageKey]);
 
   // ============================================================================
   // 2. GUARDADO DE CONFIGURACIÓN GLOBAL CON DEBOUNCE
@@ -235,7 +295,7 @@ export function useCloudSync({
         })
         .catch((err) => {
           setSyncStatus('error');
-          setSyncError(err?.message || 'Error guardando configuración');
+          setSyncError(formatFirebaseError(err));
         });
     }, 650);
 
@@ -246,7 +306,7 @@ export function useCloudSync({
   // 3. SUSCRIPCIÓN EN TIEMPO REAL AL MES ACTIVO (PERIODO YYYY_MM)
   // ============================================================================
   useEffect(() => {
-    if (!db) return;
+    if (!authAttempted || !db) return;
 
     const activeYear = Number(config.year) || 2026;
     const activeMonth = Number(config.monthNum) || 11;
@@ -256,7 +316,6 @@ export function useCloudSync({
     periodReadyRef.current = false;
     setSyncStatus((prev) => (prev === 'offline' ? 'offline' : 'connecting'));
 
-    // Cargar caché local instantánea al cambiar de mes
     try {
       const cachedRaw = localStorage.getItem(activeStorageKey);
       if (cachedRaw) {
@@ -333,7 +392,6 @@ export function useCloudSync({
           setSyncStatus('synced');
           setSyncError(null);
         } else {
-          // El mes aún no existe en la nube: crear base limpia del mes
           const freshRecords = normalizeStoreRecords(
             latestDataRef.current.records,
             activeYear,
@@ -374,18 +432,18 @@ export function useCloudSync({
             })
             .catch((err) => {
               setSyncStatus('error');
-              setSyncError(err?.message || 'Error creando periodo en Firestore');
+              setSyncError(formatFirebaseError(err));
             });
         }
       },
       (err) => {
         setSyncStatus('error');
-        setSyncError(err?.message || 'Error de lectura en Firestore');
+        setSyncError(formatFirebaseError(err));
       }
     );
 
     return () => unsubscribe();
-  }, [config.year, config.monthNum, setRecords, setEventsMap, setConfig]);
+  }, [authAttempted, config.year, config.monthNum, setRecords, setEventsMap, setConfig]);
 
   // ============================================================================
   // 4. GUARDADO AUTOMÁTICO DE VENTAS, PRESUPUESTOS, LY Y EVENTOS DEL MES ACTIVO
@@ -439,7 +497,7 @@ export function useCloudSync({
         })
         .catch((err) => {
           setSyncStatus('error');
-          setSyncError(err?.message || 'Error guardando datos en la nube');
+          setSyncError(formatFirebaseError(err));
         });
     }, 650);
 
@@ -452,7 +510,7 @@ export function useCloudSync({
     config.monthNum,
   ]);
 
-  // Función manual de respaldo para forzar sincronización inmediata
+  // Sincronización manual inmediata
   const forceSyncNow = useCallback(async () => {
     if (!db) return false;
     try {
@@ -505,7 +563,7 @@ export function useCloudSync({
       return true;
     } catch (err) {
       setSyncStatus('error');
-      setSyncError(err?.message || 'No se pudo sincronizar');
+      setSyncError(formatFirebaseError(err));
       return false;
     }
   }, []);
