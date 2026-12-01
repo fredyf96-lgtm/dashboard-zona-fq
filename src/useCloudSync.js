@@ -4,7 +4,7 @@ import { db } from './firebase';
 import {
   STORAGE_KEY_PREFIX,
   INITIAL_CONFIG,
-  STORES_CATALOG,
+  getEffectiveStores,
   getPeriodKey,
   createEmptyStoreRecords,
   normalizeStoreRecords,
@@ -49,6 +49,15 @@ function formatFirebaseError(err) {
 }
 
 function extractGlobalConfig(cfg) {
+  const effectiveStores = getEffectiveStores(cfg);
+  const storeNames = {};
+  const storeCanals = {};
+
+  effectiveStores.forEach((st) => {
+    storeNames[st.id] = st.name;
+    storeCanals[st.id] = st.canal;
+  });
+
   return {
     zoneCode: cfg.zoneCode || INITIAL_CONFIG.zoneCode,
     zoneName: cfg.zoneName || INITIAL_CONFIG.zoneName,
@@ -57,14 +66,9 @@ function extractGlobalConfig(cfg) {
     targetConversion: Number(cfg.targetConversion) || INITIAL_CONFIG.targetConversion,
     targetAPF: Number(cfg.targetAPF) || INITIAL_CONFIG.targetAPF,
     targetPPF: Number(cfg.targetPPF) || INITIAL_CONFIG.targetPPF,
-    storeNames: {
-      ...INITIAL_CONFIG.storeNames,
-      ...(cfg.storeNames || {}),
-    },
-    storeCanals: {
-      ...INITIAL_CONFIG.storeCanals,
-      ...(cfg.storeCanals || {}),
-    },
+    storesList: effectiveStores,
+    storeNames,
+    storeCanals,
   };
 }
 
@@ -84,9 +88,9 @@ export function useCloudSync({
   eventsMap,
   setEventsMap,
 }) {
-  const [syncStatus, setSyncStatus] = useState('connecting'); // 'connecting' | 'synced' | 'saving' | 'offline' | 'error'
+  const [syncStatus, setSyncStatus] = useState('connecting');
   const [lastSyncTime, setLastSyncTime] = useState(null);
-  const [syncError, setSyncError] = useState(null); // { code, short, detail } | null
+  const [syncError, setSyncError] = useState(null);
   const [authAttempted, setAuthAttempted] = useState(false);
 
   const clientIdRef = useRef(
@@ -297,7 +301,7 @@ export function useCloudSync({
           setSyncStatus('error');
           setSyncError(formatFirebaseError(err));
         });
-    }, 650);
+    }, 500);
 
     return () => clearTimeout(timer);
   }, [currentGlobalHash, currentGlobalObj, localGlobalStorageKey]);
@@ -312,6 +316,7 @@ export function useCloudSync({
     const activeMonth = Number(config.monthNum) || 11;
     const activePeriodKey = getPeriodKey(activeYear, activeMonth);
     const activeStorageKey = `${STORAGE_KEY_PREFIX}_${activePeriodKey}`;
+    const activeStoresList = getEffectiveStores(latestDataRef.current.config);
 
     periodReadyRef.current = false;
     setSyncStatus((prev) => (prev === 'offline' ? 'offline' : 'connecting'));
@@ -320,7 +325,12 @@ export function useCloudSync({
       const cachedRaw = localStorage.getItem(activeStorageKey);
       if (cachedRaw) {
         const parsed = JSON.parse(cachedRaw);
-        const normRecs = normalizeStoreRecords(parsed.records, activeYear, activeMonth);
+        const normRecs = normalizeStoreRecords(
+          parsed.records,
+          activeYear,
+          activeMonth,
+          activeStoresList
+        );
         const normEvents = parsed.eventsMap || {};
         const normHolidays = Array.isArray(parsed.holidays) ? parsed.holidays : [];
 
@@ -332,7 +342,11 @@ export function useCloudSync({
           holidays: normHolidays,
         }));
       } else {
-        const emptyRecs = createEmptyStoreRecords(activeYear, activeMonth);
+        const emptyRecs = createEmptyStoreRecords(
+          activeYear,
+          activeMonth,
+          activeStoresList
+        );
         skipPeriodWriteRef.current = true;
         setRecords(emptyRecs);
         setEventsMap({});
@@ -345,10 +359,16 @@ export function useCloudSync({
       periodDocRef,
       (snapshot) => {
         if (snapshot.metadata.hasPendingWrites) return;
+        const currentStoresList = getEffectiveStores(latestDataRef.current.config);
 
         if (snapshot.exists()) {
           const data = snapshot.data();
-          const normRecs = normalizeStoreRecords(data.records, activeYear, activeMonth);
+          const normRecs = normalizeStoreRecords(
+            data.records,
+            activeYear,
+            activeMonth,
+            currentStoresList
+          );
           const normEvents = data.eventsMap || {};
           const normHolidays = Array.isArray(data.holidays)
             ? data.holidays
@@ -395,7 +415,8 @@ export function useCloudSync({
           const freshRecords = normalizeStoreRecords(
             latestDataRef.current.records,
             activeYear,
-            activeMonth
+            activeMonth,
+            currentStoresList
           );
           const freshEvents = latestDataRef.current.eventsMap || {};
           const freshHolidays = Array.isArray(latestDataRef.current.config.holidays)
@@ -418,7 +439,7 @@ export function useCloudSync({
                 year: activeYear,
                 monthNum: activeMonth,
                 ...canonicalPayload,
-                storesCount: STORES_CATALOG.length,
+                storesCount: currentStoresList.length,
                 updatedBy: clientIdRef.current,
                 updatedAt: Date.now(),
               })
@@ -499,7 +520,7 @@ export function useCloudSync({
           setSyncStatus('error');
           setSyncError(formatFirebaseError(err));
         });
-    }, 650);
+    }, 550);
 
     return () => clearTimeout(timer);
   }, [
@@ -510,21 +531,34 @@ export function useCloudSync({
     config.monthNum,
   ]);
 
-  // Sincronización manual inmediata
+  // Sincronización manual inmediata (también usado al guardar tiendas en Parámetros)
   const forceSyncNow = useCallback(async () => {
+    const snap = latestDataRef.current;
+    const gConfig = extractGlobalConfig(snap.config);
+    const pPayload = {
+      year: Number(snap.year) || 2026,
+      monthNum: Number(snap.monthNum) || 11,
+      records: snap.records,
+      eventsMap: snap.eventsMap || {},
+      holidays: Array.isArray(snap.config.holidays) ? snap.config.holidays : [],
+    };
+
+    try {
+      localStorage.setItem(localGlobalStorageKey, stableHash(gConfig));
+      localStorage.setItem(
+        `${STORAGE_KEY_PREFIX}_${snap.periodKey}`,
+        stableHash({
+          records: pPayload.records,
+          eventsMap: pPayload.eventsMap,
+          holidays: pPayload.holidays,
+        })
+      );
+    } catch (e) {}
+
     if (!db) return false;
+
     try {
       setSyncStatus('saving');
-      const snap = latestDataRef.current;
-      const gConfig = extractGlobalConfig(snap.config);
-      const pPayload = {
-        year: Number(snap.year) || 2026,
-        monthNum: Number(snap.monthNum) || 11,
-        records: snap.records,
-        eventsMap: snap.eventsMap || {},
-        holidays: Array.isArray(snap.config.holidays) ? snap.config.holidays : [],
-      };
-
       await Promise.all([
         setDoc(
           doc(db, FIRESTORE_COLLECTION, GLOBAL_DOC_ID),
@@ -566,7 +600,7 @@ export function useCloudSync({
       setSyncError(formatFirebaseError(err));
       return false;
     }
-  }, []);
+  }, [localGlobalStorageKey]);
 
   return {
     syncStatus,
