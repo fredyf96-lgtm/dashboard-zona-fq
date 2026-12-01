@@ -1,18 +1,18 @@
 export const STORAGE_KEY_PREFIX = 'zona_fq_q_ppto_v4';
 
 export const MONTHS_CATALOG = [
-  { num: 1, name: 'ENERO', short: 'Ene' },
-  { num: 2, name: 'FEBRERO', short: 'Feb' },
-  { num: 3, name: 'MARZO', short: 'Mar' },
-  { num: 4, name: 'ABRIL', short: 'Abr' },
-  { num: 5, name: 'MAYO', short: 'May' },
-  { num: 6, name: 'JUNIO', short: 'Jun' },
-  { num: 7, name: 'JULIO', short: 'Jul' },
-  { num: 8, name: 'AGOSTO', short: 'Ago' },
-  { num: 9, name: 'SEPTIEMBRE', short: 'Sep' },
-  { num: 10, name: 'OCTUBRE', short: 'Oct' },
-  { num: 11, name: 'NOVIEMBRE', short: 'Nov' },
-  { num: 12, name: 'DICIEMBRE', short: 'Dic' },
+  { num: 1, name: 'Enero', short: 'Ene' },
+  { num: 2, name: 'Febrero', short: 'Feb' },
+  { num: 3, name: 'Marzo', short: 'Mar' },
+  { num: 4, name: 'Abril', short: 'Abr' },
+  { num: 5, name: 'Mayo', short: 'May' },
+  { num: 6, name: 'Junio', short: 'Jun' },
+  { num: 7, name: 'Julio', short: 'Jul' },
+  { num: 8, name: 'Agosto', short: 'Ago' },
+  { num: 9, name: 'Septiembre', short: 'Sep' },
+  { num: 10, name: 'Octubre', short: 'Oct' },
+  { num: 11, name: 'Noviembre', short: 'Nov' },
+  { num: 12, name: 'Diciembre', short: 'Dic' },
 ];
 
 export const CANAL_LABELS = {
@@ -22,127 +22,152 @@ export const CANAL_LABELS = {
 };
 
 export const STORES_CATALOG = [
-  // FQ · Franquicia Quest
-  { id: 'FQ043', canal: 'FQ', name: 'FQ043 · Plaza Central' },
-  { id: 'FQ048', canal: 'FQ', name: 'FQ048 · Gran Estación' },
-  { id: 'FQ052', canal: 'FQ', name: 'FQ052 · Titán Plaza' },
-  { id: 'FQ059', canal: 'FQ', name: 'FQ059 · Centro Mayor' },
-  { id: 'FQ064', canal: 'FQ', name: 'FQ064 · Portal 80' },
-  { id: 'FQ071', canal: 'FQ', name: 'FQ071 · Multiplaza' },
-  { id: 'FQ078', canal: 'FQ', name: 'FQ078 · Hayuelos' },
-  { id: 'FQ085', canal: 'FQ', name: 'FQ085 · Parque Colina' },
-  { id: 'FQ092', canal: 'FQ', name: 'FQ092 · Unicentro' },
-  { id: 'FQ100', canal: 'FQ', name: 'FQ100 · Fontanar' },
-  // Q · Quest
-  { id: 'Q001', canal: 'Q', name: 'Q001 · Quest Andino' },
-  { id: 'Q002', canal: 'Q', name: 'Q002 · Quest Santafé' },
-  { id: 'Q003', canal: 'Q', name: 'Q003 · Quest Salitre Plaza' },
-  { id: 'Q004', canal: 'Q', name: 'Q004 · Quest Parque Colina' },
-  { id: 'Q005', canal: 'Q', name: 'Q005 · Quest Mayorca' },
-  { id: 'Q006', canal: 'Q', name: 'Q006 · Quest Chipichape' },
+  { id: 'FQ043', canal: 'FQ', name: 'FQ043' },
+  { id: 'FQ044', canal: 'FQ', name: 'FQ044' },
+  { id: 'FQ045', canal: 'FQ', name: 'FQ045' },
+  { id: 'FQ046', canal: 'FQ', name: 'FQ046' },
+  { id: 'FQ047', canal: 'FQ', name: 'FQ047' },
+  { id: 'FQ048', canal: 'FQ', name: 'FQ048' },
+  { id: 'FQ049', canal: 'FQ', name: 'FQ049' },
+  { id: 'FQ050', canal: 'FQ', name: 'FQ050' },
+  { id: 'FQ051', canal: 'FQ', name: 'FQ051' },
+  { id: 'FQ100', canal: 'FQ', name: 'FQ100' },
+  { id: 'Q001', canal: 'Q', name: 'Q155' },
+  { id: 'Q002', canal: 'Q', name: 'Q129' },
 ];
 
-const BASE_WEIGHTS = [
-  1.18, 1.12, 0.78, 0.80, 0.84, 0.92, 1.24, 1.15,
-  0.80, 0.82, 0.86, 0.95, 1.18, 1.32, 1.26, 1.14,
-  0.82, 0.84, 0.88, 0.96, 1.25, 1.16, 0.85, 0.88,
-  0.94, 1.10, 1.55, 1.48, 1.35, 1.05, 1.12,
-];
+const DEFAULT_STORE_NAMES = Object.fromEntries(
+  STORES_CATALOG.map((s) => [s.id, s.name])
+);
 
-const STORE_BASE_DAILY = {
-  FQ043: 3450000,
-  FQ048: 3820000,
-  FQ052: 4100000,
-  FQ059: 3950000,
-  FQ064: 3180000,
-  FQ071: 3640000,
-  FQ078: 3290000,
-  FQ085: 4250000,
-  FQ092: 4400000,
-  FQ100: 3520000,
-  Q001: 4600000,
-  Q002: 4350000,
-  Q003: 3780000,
-  Q004: 4150000,
-  Q005: 3920000,
-  Q006: 3680000,
-};
-
-export function getDaysInMonth(year, monthNum) {
-  return new Date(Number(year) || 2026, Number(monthNum) || 11, 0).getDate();
-}
-
-export function getPeriodKey(year, monthNum) {
-  return `${year}_${String(monthNum).padStart(2, '0')}`;
-}
-
-export function getMonthLabel(monthNum) {
-  return MONTHS_CATALOG.find((m) => m.num === Number(monthNum))?.name || 'MES';
-}
-
-export function getMonthShortLabel(monthNum) {
-  return MONTHS_CATALOG.find((m) => m.num === Number(monthNum))?.short || 'Mes';
-}
-
-export function getDefaultStoreDailyPpto(storeId, daysCount = 30) {
-  const base = STORE_BASE_DAILY[storeId] || 3500000;
-  return Array.from({ length: daysCount }, (_, idx) => {
-    const w = BASE_WEIGHTS[idx % BASE_WEIGHTS.length] || 1.0;
-    return Math.round((base * w) / 1000) * 1000;
-  });
-}
+const DEFAULT_STORE_CANALS = Object.fromEntries(
+  STORES_CATALOG.map((s) => [s.id, s.canal])
+);
 
 export const INITIAL_CONFIG = {
-  zoneCode: 'ZONA-FQ-Q',
-  zoneName: 'ZONA FQ (FRANQUICIA QUEST) & Q (QUEST)',
-  channel: 'Retail · FQ & Q',
-  leader: 'Fredy Florez',
-  monthNum: 11,
   year: 2026,
-  holidays: [2, 16],
+  monthNum: 11,
+  zoneCode: 'ZONA FQ + Q',
+  zoneName: 'Zona Comercial FQ + Q',
+  channel: 'Franquicias & Tiendas Propias',
+  leader: 'Fabian Florez',
   targetConversion: 20.0,
   targetAPF: 2.0,
   targetPPF: 200000,
-  storeNames: Object.fromEntries(STORES_CATALOG.map((s) => [s.id, s.name])),
-  storeCanals: Object.fromEntries(STORES_CATALOG.map((s) => [s.id, s.canal])),
+  holidays: [2, 16],
+  storesList: STORES_CATALOG.map((s) => ({ ...s })),
+  storeNames: DEFAULT_STORE_NAMES,
+  storeCanals: DEFAULT_STORE_CANALS,
 };
 
+export function getEffectiveStores(config) {
+  if (Array.isArray(config?.storesList) && config.storesList.length > 0) {
+    return config.storesList.map((st) => {
+      const id = String(st.id || '').trim();
+      const canal = config.storeCanals?.[id] || st.canal || (id.toUpperCase().startsWith('FQ') ? 'FQ' : 'Q');
+      const name = config.storeNames?.[id] || st.name || id;
+      return { id, canal, name };
+    });
+  }
+
+  // Migración automática si el usuario tenía tiendas guardadas antes de esta actualización
+  const seen = new Set();
+  const result = [];
+
+  STORES_CATALOG.forEach((st) => {
+    seen.add(st.id);
+    result.push({
+      id: st.id,
+      canal: config?.storeCanals?.[st.id] || st.canal,
+      name: config?.storeNames?.[st.id] || st.name,
+    });
+  });
+
+  if (config?.storeNames && typeof config.storeNames === 'object') {
+    Object.entries(config.storeNames).forEach(([id, name]) => {
+      if (!seen.has(id) && id.trim()) {
+        seen.add(id);
+        result.push({
+          id,
+          canal: config?.storeCanals?.[id] || (id.toUpperCase().startsWith('FQ') ? 'FQ' : 'Q'),
+          name: name || id,
+        });
+      }
+    });
+  }
+
+  return result;
+}
+
+export function getDaysInMonth(year, monthNum) {
+  const y = Number(year) || 2026;
+  const m = Number(monthNum) || 11;
+  return new Date(y, m, 0).getDate();
+}
+
+export function getPeriodKey(year, monthNum) {
+  const y = Number(year) || 2026;
+  const m = String(Number(monthNum) || 11).padStart(2, '0');
+  return `${y}_${m}`;
+}
+
+export function getMonthLabel(monthNum) {
+  const found = MONTHS_CATALOG.find((m) => m.num === Number(monthNum));
+  return found ? found.name : 'Noviembre';
+}
+
+export function getMonthShortLabel(monthNum) {
+  const found = MONTHS_CATALOG.find((m) => m.num === Number(monthNum));
+  return found ? found.short : 'Nov';
+}
+
+export function getDefaultStoreDailyPpto(storeId, daysCount = 30) {
+  const seed = String(storeId || 'Q001')
+    .split('')
+    .reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
+  const baseWeekday = 3200000 + (seed % 7) * 280000;
+
+  return Array.from({ length: daysCount }, (_, idx) => {
+    const day = idx + 1;
+    const mod = day % 7;
+    const mult = mod === 6 ? 1.38 : mod === 0 ? 1.22 : 1.0;
+    return Math.round((baseWeekday * mult) / 10000) * 10000;
+  });
+}
+
 export function getWeekDefinitions(daysCount = 30) {
-  const weeks = [
-    { week: 'S1', label: 'Sem 1 (1-7)' },
-    { week: 'S2', label: 'Sem 2 (8-14)' },
-    { week: 'S3', label: 'Sem 3 (15-21)' },
-    { week: 'S4', label: 'Sem 4 (22-28)' },
+  const defs = [
+    { week: 1, start: 1, end: Math.min(7, daysCount) },
+    { week: 2, start: 8, end: Math.min(14, daysCount) },
+    { week: 3, start: 15, end: Math.min(21, daysCount) },
+    { week: 4, start: 22, end: Math.min(28, daysCount) },
   ];
   if (daysCount > 28) {
-    weeks.push({ week: 'S5', label: `Sem 5 (29-${daysCount})` });
+    defs.push({ week: 5, start: 29, end: daysCount });
   }
-  return weeks;
+  return defs.map((w) => ({
+    ...w,
+    label: `Sem ${w.week} (${w.start}-${w.end})`,
+  }));
 }
 
 export const EVENT_ORDER = [
   'Día Regular',
-  'Puente Festivo',
+  'Fin de Semana',
   'Quincena',
-  'Pre-Black Friday',
-  'Black Friday / Cyber',
-  'Temporada / Navidad',
+  'Festivo',
+  'Black Friday / Promo',
+  'Cierre de Mes',
 ];
 
-const DAY_NAMES = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
+const DAY_NAMES_ES = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
 
-export function getDayMetadata(
-  day,
-  year = 2026,
-  monthNum = 11,
-  holidays = [],
-  eventsMap = {}
-) {
-  const dateObj = new Date(Number(year), Number(monthNum) - 1, day);
+export function getDayMetadata(day, year, monthNum, holidays = [], eventsMap = {}) {
+  const y = Number(year) || 2026;
+  const m = Number(monthNum) || 11;
+  const dateObj = new Date(y, m - 1, day);
   const dow = dateObj.getDay();
-  const dd = String(day).padStart(2, '0');
-  const mm = String(monthNum).padStart(2, '0');
-  const dayName = DAY_NAMES[dow];
+  const dayName = DAY_NAMES_ES[dow];
   const isHoliday = Array.isArray(holidays) && holidays.includes(day);
 
   let dayType = 'Entre semana';
@@ -150,39 +175,43 @@ export function getDayMetadata(
   else if (dow === 6) dayType = 'Sábado';
   else if (dow === 0) dayType = 'Domingo';
 
-  let week = 'S1';
-  if (day >= 8 && day <= 14) week = 'S2';
-  else if (day >= 15 && day <= 21) week = 'S3';
-  else if (day >= 22 && day <= 28) week = 'S4';
-  else if (day >= 29) week = 'S5';
-
+  const week = Math.min(5, Math.ceil(day / 7));
   const quincena = day <= 15 ? 1 : 2;
 
+  const daysInM = getDaysInMonth(y, m);
   let defaultEvent = 'Día Regular';
-  if (isHoliday) defaultEvent = 'Puente Festivo';
-  else if (day === 15 || day === 30 || day === 31) defaultEvent = 'Quincena';
-  else if (monthNum === 11 && [25, 26].includes(day)) defaultEvent = 'Pre-Black Friday';
-  else if (monthNum === 11 && [27, 28, 29].includes(day)) defaultEvent = 'Black Friday / Cyber';
-  else if (monthNum === 12 && day >= 16 && day <= 24) defaultEvent = 'Temporada / Navidad';
+  if (eventsMap && eventsMap[day]) {
+    defaultEvent = eventsMap[day];
+  } else if (day >= daysInM - 1) {
+    defaultEvent = 'Cierre de Mes';
+  } else if (day === 14 || day === 15 || day === 29 || day === 30) {
+    defaultEvent = 'Quincena';
+  } else if (isHoliday) {
+    defaultEvent = 'Festivo';
+  } else if (dow === 0 || dow === 6) {
+    defaultEvent = 'Fin de Semana';
+  }
+
+  const dd = String(day).padStart(2, '0');
+  const mm = String(m).padStart(2, '0');
+  const monthShort = getMonthShortLabel(m);
 
   return {
     day,
-    dateStr: `${dd}/${mm}/${year}`,
-    shortLabel: `${dd} ${dayName}`,
+    dateStr: `${dd}/${mm}/${y}`,
+    shortLabel: `${dd} ${monthShort} (${dayName})`,
     dayName,
+    dayType,
     week,
     quincena,
-    isHoliday,
-    dayType,
-    event: eventsMap?.[day] || defaultEvent,
+    event: defaultEvent,
   };
 }
 
-export function createEmptyStoreRecords(year = 2026, monthNum = 11) {
+export function createEmptyStoreRecords(year = 2026, monthNum = 11, storesList = STORES_CATALOG) {
   const daysCount = getDaysInMonth(year, monthNum);
   const stores = {};
-
-  STORES_CATALOG.forEach((st) => {
+  (storesList || STORES_CATALOG).forEach((st) => {
     const defaultPptos = getDefaultStoreDailyPpto(st.id, daysCount);
     stores[st.id] = Array.from({ length: daysCount }, (_, idx) => ({
       day: idx + 1,
@@ -198,243 +227,157 @@ export function createEmptyStoreRecords(year = 2026, monthNum = 11) {
       trafficLY: 0,
     }));
   });
-
   return { stores };
 }
 
-export function normalizeStoreRecords(rawRecords, year = 2026, monthNum = 11) {
+export function normalizeStoreRecords(rawRecords, year = 2026, monthNum = 11, storesList = STORES_CATALOG) {
   const daysCount = getDaysInMonth(year, monthNum);
-  const base = createEmptyStoreRecords(year, monthNum);
-  if (!rawRecords?.stores) return base;
+  const base = createEmptyStoreRecords(year, monthNum, storesList);
+  const rawStores = rawRecords?.stores || {};
 
-  STORES_CATALOG.forEach((st) => {
-    const incoming = rawRecords.stores[st.id];
-    if (Array.isArray(incoming)) {
-      base.stores[st.id] = Array.from({ length: daysCount }, (_, idx) => {
-        const src = incoming[idx] || {};
-        const fallbackRow = base.stores[st.id][idx];
-        return {
-          day: idx + 1,
-          operated: src.operated !== undefined ? Boolean(src.operated) : true,
-          ppto: src.ppto !== undefined ? Number(src.ppto) || 0 : fallbackRow.ppto,
-          sales: Number(src.sales) || 0,
-          units: Number(src.units) || 0,
-          tickets: Number(src.tickets) || 0,
-          traffic: Number(src.traffic) || 0,
-          salesLY: Number(src.salesLY) || 0,
-          unitsLY: Number(src.unitsLY) || 0,
-          ticketsLY: Number(src.ticketsLY) || 0,
-          trafficLY: Number(src.trafficLY) || 0,
-        };
-      });
-    }
+  const allStoreIds = new Set([
+    ...(storesList || STORES_CATALOG).map((s) => s.id),
+    ...Object.keys(rawStores),
+  ]);
+
+  allStoreIds.forEach((storeId) => {
+    const incomingArr = Array.isArray(rawStores[storeId]) ? rawStores[storeId] : [];
+    const fallbackArr = base.stores[storeId] || createEmptyStoreRecords(year, monthNum, [{ id: storeId }]).stores[storeId];
+
+    base.stores[storeId] = Array.from({ length: daysCount }, (_, idx) => {
+      const inc = incomingArr[idx] || {};
+      const fb = fallbackArr[idx] || { day: idx + 1, operated: true, ppto: 0 };
+      return {
+        day: idx + 1,
+        operated: inc.operated !== undefined ? Boolean(inc.operated) : true,
+        ppto: Number(inc.ppto ?? fb.ppto) || 0,
+        sales: Number(inc.sales) || 0,
+        units: Number(inc.units) || 0,
+        tickets: Number(inc.tickets) || 0,
+        traffic: Number(inc.traffic) || 0,
+        salesLY: Number(inc.salesLY) || 0,
+        unitsLY: Number(inc.unitsLY) || 0,
+        ticketsLY: Number(inc.ticketsLY) || 0,
+        trafficLY: Number(inc.trafficLY) || 0,
+      };
+    });
   });
 
   return base;
 }
 
-// ============================================================================
-// PARSEADOR DE CARGUE MASIVO DESDE EXCEL (PPTO Y AÑO PASADO POR TIENDA)
-// ============================================================================
+function parseExcelNumericCell(rawCell) {
+  if (rawCell === null || rawCell === undefined) return 0;
+  let str = String(rawCell).trim();
+  if (!str || str === '-' || str === 'N/A') return 0;
+  str = str.replace(/[$%\s]/g, '');
 
-export function parseColombianNumber(raw) {
-  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : 0;
-  const cleaned = String(raw || '')
-    .replace(/\$/g, '')
-    .replace(/\s+/g, '')
-    .replace(/[^\d.,-]/g, '');
+  const hasDot = str.includes('.');
+  const hasComma = str.includes(',');
 
-  if (!cleaned) return 0;
-
-  const hasDot = cleaned.includes('.');
-  const hasComma = cleaned.includes(',');
-
-  let normalized = cleaned;
   if (hasDot && hasComma) {
-    if (cleaned.lastIndexOf('.') < cleaned.lastIndexOf(',')) {
-      normalized = cleaned.replace(/\./g, '').replace(',', '.');
+    if (str.lastIndexOf(',') > str.lastIndexOf('.')) {
+      str = str.replace(/\./g, '').replace(',', '.');
     } else {
-      normalized = cleaned.replace(/,/g, '');
+      str = str.replace(/,/g, '');
     }
   } else if (hasDot) {
-    const parts = cleaned.split('.');
-    if (parts.length > 2 || (parts[1] && parts[1].length === 3)) {
-      normalized = cleaned.replace(/\./g, '');
+    const parts = str.split('.');
+    if (parts.length > 2 || (parts.length === 2 && parts[1].length === 3)) {
+      str = str.replace(/\./g, '');
     }
   } else if (hasComma) {
-    const parts = cleaned.split(',');
-    if (parts.length > 2 || (parts[1] && parts[1].length === 3)) {
-      normalized = cleaned.replace(/,/g, '');
+    const parts = str.split(',');
+    if (parts.length > 2 || (parts.length === 2 && parts[1].length === 3)) {
+      str = str.replace(/,/g, '');
     } else {
-      normalized = cleaned.replace(',', '.');
+      str = str.replace(',', '.');
     }
   }
 
-  const num = Number(normalized);
-  return Number.isFinite(num) ? Math.max(0, num) : 0;
+  const num = Number(str);
+  return Number.isFinite(num) ? Math.max(0, Math.round(num)) : 0;
 }
 
-function matchStoreFromToken(token, storesCatalog, storeNamesMap = {}) {
-  const norm = String(token || '')
-    .trim()
-    .toLowerCase();
-  if (!norm) return null;
-
-  // 1. Coincidencia exacta por ID (ej: FQ043, Q001)
-  const exactId = storesCatalog.find((s) => s.id.toLowerCase() === norm);
-  if (exactId) return exactId.id;
-
-  // 2. El texto contiene el ID de la tienda (ej: "FQ043 · Plaza Central" o "FQ043 Plaza")
-  const containsId = storesCatalog.find((s) => norm.includes(s.id.toLowerCase()));
-  if (containsId) return containsId.id;
-
-  // 3. Coincidencia parcial por nombre configurado
-  const byName = storesCatalog.find((s) => {
-    const fullName = (storeNamesMap[s.id] || s.name).toLowerCase();
-    const cleanName = fullName.replace(/^[a-z0-9]+\s*[·-]?\s*/i, '').trim();
-    return (
-      fullName === norm ||
-      (cleanName.length >= 4 && (norm.includes(cleanName) || cleanName.includes(norm)))
-    );
-  });
-
-  return byName ? byName.id : null;
-}
-
-export function parseBulkMatrixFromExcel(
-  rawText,
-  storesCatalog,
-  storeNamesMap,
-  daysCount
-) {
-  const lines = String(rawText || '')
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l) => l.length > 0);
-
-  if (lines.length === 0) {
-    return {
-      ok: false,
-      error: 'Pega primero las celdas copiadas desde Excel.',
-      updatesByStore: {},
-      matchedStores: [],
-      totalAmount: 0,
-    };
+export function parseBulkMatrixFromExcel(rawText, storesCatalog, storeNames, daysCount) {
+  const cleaned = String(rawText || '').trim();
+  if (!cleaned) {
+    return { ok: false, error: 'Pega una tabla copiada desde Excel para continuar.' };
   }
 
-  const sep = lines[0].includes('\t')
+  const lines = cleaned
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  const delimiter = lines[0].includes('\t')
     ? '\t'
     : lines[0].includes(';')
     ? ';'
     : ',';
 
-  const matrix = lines.map((line) => line.split(sep).map((cell) => cell.trim()));
+  const matrix = lines.map((line) => line.split(delimiter).map((c) => c.trim()));
 
-  // Detectar si las tiendas vienen en las COLUMNAS (encabezado fila 0) o en las FILAS (columna 0)
-  const headerMatches = matrix[0]
-    .map((cell, colIdx) => ({
-      colIdx,
-      storeId: matchStoreFromToken(cell, storesCatalog, storeNamesMap),
-    }))
-    .filter((x) => x.storeId !== null);
-
-  const updatesByStore = {};
-
-  if (headerMatches.length >= 2) {
-    // Orientación: Filas = Días (1..N), Columnas = Tiendas
-    headerMatches.forEach(({ storeId }) => {
-      updatesByStore[storeId] = {};
-    });
-
-    for (let r = 1; r < matrix.length; r++) {
-      const row = matrix[r];
-      const firstCellNum = parseInt(row[0].replace(/[^\d]/g, ''), 10);
-      const dayNum =
-        firstCellNum >= 1 && firstCellNum <= daysCount ? firstCellNum : r;
-      if (dayNum < 1 || dayNum > daysCount) continue;
-
-      headerMatches.forEach(({ colIdx, storeId }) => {
-        if (colIdx < row.length) {
-          updatesByStore[storeId][dayNum] = parseColombianNumber(row[colIdx]);
-        }
-      });
-    }
-  } else {
-    // Orientación: Filas = Tiendas, Columnas = Días (1..N)
-    let fallbackStoreIdx = 0;
-
-    for (let r = 0; r < matrix.length; r++) {
-      const row = matrix[r];
-      if (row.length === 0) continue;
-
-      const matchedId = matchStoreFromToken(row[0], storesCatalog, storeNamesMap);
-
-      // Saltar fila de encabezado tipo "Tienda | 1 | 2 | 3..."
-      if (!matchedId && r === 0) {
-        const secondCell = row[1] || '';
-        const isHeaderRow =
-          /tienda|pdv|almacen|punto|dia|fecha/i.test(row[0]) ||
-          secondCell === '1' ||
-          /01\//i.test(secondCell);
-        if (isHeaderRow) continue;
-      }
-
-      let targetStoreId = matchedId;
-      let startCol = 1;
-
-      if (!targetStoreId) {
-        // Si pegaron solo los números sin columna de nombres, asignar en orden del catálogo
-        if (fallbackStoreIdx < storesCatalog.length) {
-          targetStoreId = storesCatalog[fallbackStoreIdx].id;
-          startCol = 0;
-          fallbackStoreIdx++;
-        } else {
-          continue;
-        }
-      }
-
-      if (!updatesByStore[targetStoreId]) {
-        updatesByStore[targetStoreId] = {};
-      }
-
-      let dayCursor = 1;
-      for (let c = startCol; c < row.length && dayCursor <= daysCount; c++) {
-        updatesByStore[targetStoreId][dayCursor] = parseColombianNumber(row[c]);
-        dayCursor++;
-      }
-    }
-  }
-
-  const matchedStores = Object.keys(updatesByStore);
-  let totalAmount = 0;
-  matchedStores.forEach((stId) => {
-    Object.values(updatesByStore[stId]).forEach((val) => {
-      totalAmount += val;
-    });
+  const lookupMap = new Map();
+  storesCatalog.forEach((st) => {
+    lookupMap.set(st.id.toLowerCase(), st.id);
+    const customName = (storeNames?.[st.id] || st.name || '').trim().toLowerCase();
+    if (customName) lookupMap.set(customName, st.id);
   });
 
-  if (matchedStores.length === 0) {
+  const updatesByStore = {};
+  const matchedStoresSet = new Set();
+  let totalAmount = 0;
+
+  matrix.forEach((row) => {
+    if (row.length < 2) return;
+    let storeId = null;
+    let startCol = 1;
+
+    const c0 = row[0].toLowerCase();
+    const c1 = (row[1] || '').toLowerCase();
+
+    if (lookupMap.has(c0)) {
+      storeId = lookupMap.get(c0);
+      startCol = row.length > daysCount + 1 && !Number.isFinite(Number(row[1].replace(/[$. ,]/g, ''))) ? 2 : 1;
+    } else if (lookupMap.has(c1)) {
+      storeId = lookupMap.get(c1);
+      startCol = 2;
+    }
+
+    if (!storeId) return;
+
+    matchedStoresSet.add(storeId);
+    if (!updatesByStore[storeId]) updatesByStore[storeId] = {};
+
+    for (let d = 1; d <= daysCount; d++) {
+      const cellIdx = startCol + (d - 1);
+      if (cellIdx < row.length) {
+        const val = parseExcelNumericCell(row[cellIdx]);
+        updatesByStore[storeId][d] = val;
+        totalAmount += val;
+      }
+    }
+  });
+
+  if (matchedStoresSet.size === 0) {
     return {
       ok: false,
       error:
-        'No se reconocieron tiendas ni valores numéricos. Asegúrate de incluir el código de tienda (ej. FQ043, Q001) o pegar las filas en el orden de tiendas.',
-      updatesByStore: {},
-      matchedStores: [],
-      totalAmount: 0,
+        'No se reconoció ningún código o nombre de tienda en las filas pegadas. Verifica que la primera columna tenga el código (ej. FQ043, FQ100, Q001) o el nombre configurado.',
     };
   }
 
   return {
     ok: true,
-    error: null,
+    matchedStores: Array.from(matchedStoresSet),
     updatesByStore,
-    matchedStores,
     totalAmount,
   };
 }
 
 // ============================================================================
-// FORMATEADORES NUMÉRICOS
+// FORMATEADORES NUMÉRICOS Y MONETARIOS
 // ============================================================================
 
 export function fmtCOP(val) {
@@ -447,47 +390,36 @@ export function fmtCOPDecimals(val) {
   const n = Number(val) || 0;
   const sign = n < 0 ? '-' : '';
   return `${sign}$${Math.abs(n).toLocaleString('es-CO', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 0,
   })}`;
 }
 
 export function fmtMillions(val, decimals = 1, showPlus = false) {
-  const n = (Number(val) || 0) / 1_000_000;
-  const sign = n < -0.0001 ? '-' : showPlus && n > 0.0001 ? '+' : '';
-  return `${sign}$${Math.abs(n).toLocaleString('es-CO', {
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: decimals,
-  })}M`;
+  const m = (Number(val) || 0) / 1_000_000;
+  const sign = m < -0.0001 ? '-' : showPlus && m > 0.0001 ? '+' : '';
+  return `${sign}$${Math.abs(m).toFixed(decimals)}M`;
 }
 
 export function fmtThousandsK(val) {
-  const n = (Number(val) || 0) / 1000;
-  return `$${n.toLocaleString('es-CO', {
-    minimumFractionDigits: 1,
-    maximumFractionDigits: 1,
-  })}k`;
+  const k = Math.round((Number(val) || 0) / 1000);
+  return `$${k.toLocaleString('es-CO')}k`;
 }
 
 export function fmtPct(val, decimals = 1, showPlus = false) {
   const n = Number(val) || 0;
   const sign = n < -0.0001 ? '-' : showPlus && n > 0.0001 ? '+' : '';
-  return `${sign}${Math.abs(n).toLocaleString('es-CO', {
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: decimals,
-  })}%`;
+  return `${sign}${Math.abs(n).toFixed(decimals)}%`;
 }
 
 export function fmtDec(val, decimals = 2) {
-  const n = Number(val) || 0;
-  return n.toLocaleString('es-CO', {
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: decimals,
-  });
+  return (Number(val) || 0).toFixed(decimals);
 }
 
-export function fmtInt(val, dashIfZero = false) {
+export function fmtInt(val, compact = false) {
   const n = Math.round(Number(val) || 0);
-  if (dashIfZero && n === 0) return '-';
+  if (compact && Math.abs(n) >= 10000) {
+    return `${(n / 1000).toFixed(1)}k`;
+  }
   return n.toLocaleString('es-CO');
 }
