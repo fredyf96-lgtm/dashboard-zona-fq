@@ -1,16 +1,30 @@
-export const STORAGE_KEY = 'zona_fq_10tiendas_ppto_v2';
+export const STORAGE_KEY = 'zona_fq_q_ppto_v3';
+
+export const CANAL_LABELS = {
+  ALL: 'Todos (FQ + Q)',
+  FQ: 'FQ · Franquicia Quest',
+  Q: 'Q · Quest',
+};
 
 export const STORES_CATALOG = [
-  { id: 'FQ043', name: 'FQ043 · Plaza Central' },
-  { id: 'FQ048', name: 'FQ048 · Gran Estación' },
-  { id: 'FQ052', name: 'FQ052 · Titán Plaza' },
-  { id: 'FQ059', name: 'FQ059 · Centro Mayor' },
-  { id: 'FQ064', name: 'FQ064 · Portal 80' },
-  { id: 'FQ071', name: 'FQ071 · Multiplaza' },
-  { id: 'FQ078', name: 'FQ078 · Hayuelos' },
-  { id: 'FQ085', name: 'FQ085 · Parque Colina' },
-  { id: 'FQ092', name: 'FQ092 · Unicentro' },
-  { id: 'FQ100', name: 'FQ100 · Fontanar' },
+  // FQ · Franquicia Quest
+  { id: 'FQ043', canal: 'FQ', name: 'FQ043 · Plaza Central' },
+  { id: 'FQ048', canal: 'FQ', name: 'FQ048 · Gran Estación' },
+  { id: 'FQ052', canal: 'FQ', name: 'FQ052 · Titán Plaza' },
+  { id: 'FQ059', canal: 'FQ', name: 'FQ059 · Centro Mayor' },
+  { id: 'FQ064', canal: 'FQ', name: 'FQ064 · Portal 80' },
+  { id: 'FQ071', canal: 'FQ', name: 'FQ071 · Multiplaza' },
+  { id: 'FQ078', canal: 'FQ', name: 'FQ078 · Hayuelos' },
+  { id: 'FQ085', canal: 'FQ', name: 'FQ085 · Parque Colina' },
+  { id: 'FQ092', canal: 'FQ', name: 'FQ092 · Unicentro' },
+  { id: 'FQ100', canal: 'FQ', name: 'FQ100 · Fontanar' },
+  // Q · Quest (Tiendas Propias)
+  { id: 'Q001', canal: 'Q', name: 'Q001 · Quest Andino' },
+  { id: 'Q002', canal: 'Q', name: 'Q002 · Quest Santafé' },
+  { id: 'Q003', canal: 'Q', name: 'Q003 · Quest Salitre Plaza' },
+  { id: 'Q004', canal: 'Q', name: 'Q004 · Quest Parque Colina' },
+  { id: 'Q005', canal: 'Q', name: 'Q005 · Quest Mayorca' },
+  { id: 'Q006', canal: 'Q', name: 'Q006 · Quest Chipichape' },
 ];
 
 // Presupuesto diario oficial Noviembre 2026 (30 días por tienda)
@@ -32,19 +46,25 @@ const STORE_BASE_DAILY = {
   FQ085: 4250000,
   FQ092: 4400000,
   FQ100: 3520000,
+  Q001: 4600000,
+  Q002: 4350000,
+  Q003: 3780000,
+  Q004: 4150000,
+  Q005: 3920000,
+  Q006: 3680000,
 };
 
 export const STORE_DAILY_PPTO = Object.fromEntries(
   STORES_CATALOG.map((st) => [
     st.id,
-    BASE_WEIGHTS.map((w) => Math.round((STORE_BASE_DAILY[st.id] * w) / 1000) * 1000),
+    BASE_WEIGHTS.map((w) => Math.round(((STORE_BASE_DAILY[st.id] || 3500000) * w) / 1000) * 1000),
   ])
 );
 
 export const INITIAL_CONFIG = {
-  zoneCode: 'ZONA-FQ',
-  zoneName: 'ZONA FQ (10 TIENDAS)',
-  channel: 'Retail',
+  zoneCode: 'ZONA-FQ-Q',
+  zoneName: 'ZONA FQ (FRANQUICIA QUEST) & Q (QUEST)',
+  channel: 'Retail · FQ & Q',
   leader: 'Fredy Florez',
   monthName: 'NOVIEMBRE',
   monthNum: 11,
@@ -54,6 +74,7 @@ export const INITIAL_CONFIG = {
   targetAPF: 2.0,
   targetPPF: 200000,
   storeNames: Object.fromEntries(STORES_CATALOG.map((s) => [s.id, s.name])),
+  storeCanals: Object.fromEntries(STORES_CATALOG.map((s) => [s.id, s.canal])),
 };
 
 export const WEEK_DEFINITIONS = [
@@ -134,6 +155,23 @@ export function createEmptyStoreRecords() {
   }));
 
   return { stores, ly };
+}
+
+export function normalizeStoreRecords(rawRecords) {
+  const base = createEmptyStoreRecords();
+  if (!rawRecords?.stores) return base;
+
+  STORES_CATALOG.forEach((st) => {
+    if (Array.isArray(rawRecords.stores[st.id]) && rawRecords.stores[st.id].length === 30) {
+      base.stores[st.id] = rawRecords.stores[st.id];
+    }
+  });
+
+  if (Array.isArray(rawRecords.ly) && rawRecords.ly.length === 30) {
+    base.ly = rawRecords.ly;
+  }
+
+  return base;
 }
 
 export function fmtCOP(val) {
