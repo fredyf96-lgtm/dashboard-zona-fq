@@ -22,6 +22,7 @@ import {
   Calendar,
   RefreshCw,
   X,
+  CloudOff,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -65,15 +66,24 @@ import {
 } from './data';
 import { useCloudSync } from './useCloudSync';
 
+const FIRESTORE_RULES_SNIPPET = `rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /zona_fq_q_dashboard/{document=**} {
+      allow read, write: if true;
+    }
+  }
+}`;
+
 // ============================================================================
 // UTILIDADES DE COLOR ESTRICTO Y ORDENAMIENTO DE TABLAS
 // ============================================================================
 
 function getSignedTextColor(val) {
   const n = Number(val) || 0;
-  if (n < -0.0001) return 'text-[#E11D48]'; // Rojo negativo
-  if (n > 0.0001) return 'text-[#059669]'; // Verde positivo
-  return 'text-slate-950'; // Negro informativo
+  if (n < -0.0001) return 'text-[#E11D48]';
+  if (n > 0.0001) return 'text-[#059669]';
+  return 'text-slate-950';
 }
 
 function useSortableRows(rows, defaultKey = null, defaultDir = 'asc') {
@@ -265,12 +275,13 @@ export default function App() {
 
   // Modal de Cargue Masivo desde Excel
   const [bulkModalOpen, setBulkModalOpen] = useState(false);
-  const [bulkField, setBulkField] = useState('ppto'); // 'ppto' | 'salesLY' | 'unitsLY' | 'ticketsLY' | 'trafficLY'
+  const [bulkField, setBulkField] = useState('ppto');
   const [bulkRawText, setBulkRawText] = useState('');
 
   const [toast, setToast] = useState(null);
   const [confirmModal, setConfirmModal] = useState(null);
   const [copiedWhatsApp, setCopiedWhatsApp] = useState(false);
+  const [copiedRules, setCopiedRules] = useState(false);
   const fileInputRef = useRef(null);
 
   const effectiveCutoffDay = Math.min(Math.max(1, cutoffDay), daysCount);
@@ -284,7 +295,6 @@ export default function App() {
     }
   }, [daysCount, cutoffDay, quickDay]);
 
-  // Tiendas filtradas según Canal FQ (Franquicia Quest) o Q (Quest)
   const visibleStores = useMemo(() => {
     return STORES_CATALOG.filter((st) => {
       const stCanal = config.storeCanals?.[st.id] || st.canal;
@@ -324,6 +334,17 @@ export default function App() {
   const showToast = (msg) => {
     setToast(msg);
     setTimeout(() => setToast(null), 3500);
+  };
+
+  const handleCopyFirestoreRules = async () => {
+    try {
+      await navigator.clipboard.writeText(FIRESTORE_RULES_SNIPPET);
+      setCopiedRules(true);
+      showToast('Reglas de Firestore copiadas al portapapeles.');
+      setTimeout(() => setCopiedRules(false), 3000);
+    } catch (e) {
+      showToast('No se pudo copiar automáticamente.');
+    }
   };
 
   // ============================================================================
@@ -406,13 +427,15 @@ export default function App() {
   const handleSimulateData = () => {
     setConfirmModal({
       title: `Simular datos reales hasta el día ${effectiveCutoffDay} de ${activeMonthName} ${config.year}`,
-      message: `Se generarán ventas, unidades, facturas, tráfico y Año Pasado (LY) por tienda del día 1 al ${effectiveCutoffDay} para las ${STORES_CATALOG.length} tiendas (FQ y Q), sincronizándose en Firebase.`,
+      message: `Se generarán ventas, unidades, facturas, tráfico (solo en Q; FQ queda con tráfico en 0 por no tener sensor) y Año Pasado (LY) del día 1 al ${effectiveCutoffDay}.`,
       confirmText: 'Simular datos ahora',
       type: 'primary',
       onConfirm: () => {
         setRecords((prev) => {
           const nextStores = {};
           STORES_CATALOG.forEach((st, sIdx) => {
+            const stCanal = config.storeCanals?.[st.id] || st.canal;
+            const hasTrafficSensor = stCanal !== 'FQ';
             const existingRows =
               prev.stores[st.id] ||
               createEmptyStoreRecords(config.year, config.monthNum).stores[st.id];
@@ -446,7 +469,9 @@ export default function App() {
               const apfSim = 1.84 + ((sIdx * 4) % 28) / 100;
               const tickets = Math.max(1, Math.round(units / apfSim));
               const convSim = 0.188 + ((sIdx * 3) % 35) / 1000;
-              const traffic = Math.max(tickets + 8, Math.round(tickets / convSim));
+              const traffic = hasTrafficSensor
+                ? Math.max(tickets + 8, Math.round(tickets / convSim))
+                : 0;
 
               return {
                 day: dayNum,
@@ -459,7 +484,7 @@ export default function App() {
                 salesLY: Math.round(sales * 0.92),
                 unitsLY: Math.round(units * 0.93),
                 ticketsLY: Math.round(tickets * 0.94),
-                trafficLY: Math.round(traffic * 0.97),
+                trafficLY: hasTrafficSensor ? Math.round(traffic * 0.97) : 0,
               };
             });
           });
@@ -467,7 +492,7 @@ export default function App() {
         });
         setConfirmModal(null);
         showToast(
-          `Datos simulados cargados del 1 al ${effectiveCutoffDay} de ${activeMonthName}.`
+          `Datos simulados cargados del 1 al ${effectiveCutoffDay} de ${activeMonthName} (FQ sin tráfico).`
         );
       },
     });
@@ -652,6 +677,17 @@ export default function App() {
       config.monthNum
     ).padStart(2, '0')}/${config.year}`;
 
+    const convLine = analytics.hasTrafficScope
+      ? `• Conversión (tiendas con sensor): *${fmtPct(
+          analytics.cumConversion,
+          1
+        )}* (Meta: ${fmtPct(config.targetConversion, 1)})`
+      : `• Conversión: *N/A (FQ sin sensor de tráfico)*`;
+
+    const lostConvLine = analytics.hasTrafficScope
+      ? `• Por Conversión: *${fmtMillions(analytics.impactConv, 2, true)}*`
+      : `• Por Conversión: *N/A (Sin sensor FQ)*`;
+
     const lines = [
       `📊 *REPORTE EJECUTIVO · ${canalTitle}*`,
       `📅 *Mes:* ${activeMonthName} ${config.year} | *Corte:* ${cutoffDateStr}`,
@@ -667,10 +703,7 @@ export default function App() {
       `• Crec. vs Año Pasado: *${fmtPct(analytics.varSalesYoY, 1, true)}*`,
       ``,
       `🎯 *2. KPIs COMERCIALES (REAL VS DESEADO)*`,
-      `• Conversión: *${fmtPct(analytics.cumConversion, 1)}* (Meta: ${fmtPct(
-        config.targetConversion,
-        1
-      )})`,
+      convLine,
       `• APF (Art./Fact.): *${fmtDec(analytics.cumAPF, 2)}* (Meta: ${fmtDec(
         config.targetAPF,
         2
@@ -683,10 +716,10 @@ export default function App() {
       }* (Meta: ${fmtCOP(analytics.ppaTarget)})`,
       ``,
       `⚠️ *3. VENTA PERDIDA REAL (−) / A FAVOR (+)*`,
-      `• Por Conversión: *${fmtMillions(analytics.impactConv, 2, true)}*`,
+      lostConvLine,
       `• Por APF: *${fmtMillions(analytics.impactAPF, 2, true)}*`,
       `• Por PPF: *${fmtMillions(analytics.impactPPF, 2, true)}*`,
-      `• Neto Total (3 palancas): *${fmtMillions(analytics.impactAllThree, 1, true)}*`,
+      `• Neto Total Palancas: *${fmtMillions(analytics.impactAllThree, 1, true)}*`,
     ];
 
     if (storeFilter === 'ALL') {
@@ -745,7 +778,7 @@ export default function App() {
   };
 
   // ============================================================================
-  // MOTOR DE CÁLCULOS FINANCIEROS Y COMERCIALES (POR TIENDA, CANAL FQ/Q Y MES)
+  // MOTOR DE CÁLCULOS FINANCIEROS Y COMERCIALES (RESPETANDO FQ SIN SENSOR DE TRÁFICO)
   // ============================================================================
 
   const analytics = useMemo(() => {
@@ -759,6 +792,12 @@ export default function App() {
       storeFilter !== 'ALL'
         ? visibleStores.filter((s) => s.id === storeFilter)
         : visibleStores;
+
+    // Determinar si en la vista actual hay tiendas con sensor de tráfico (canal !== 'FQ')
+    const sensorStores = activeStores.filter(
+      (s) => (config.storeCanals?.[s.id] || s.canal) !== 'FQ'
+    );
+    const hasTrafficScope = sensorStores.length > 0;
 
     let cumPpto = 0;
     let cumSales = 0;
@@ -783,7 +822,18 @@ export default function App() {
       let ticketsLY = 0;
       let trafficLY = 0;
 
+      // Acumuladores exclusivos de tiendas con sensor (Q) para no distorsionar conversión
+      let sensorSales = 0;
+      let sensorTickets = 0;
+      let sensorTraffic = 0;
+
+      // Acumuladores de tiendas sin sensor (FQ)
+      let noSensorSales = 0;
+      let noSensorTickets = 0;
+
       activeStores.forEach((st) => {
+        const stCanal = config.storeCanals?.[st.id] || st.canal;
+        const isSensor = stCanal !== 'FQ';
         const r = records.stores[st.id]?.[idx] || {
           ppto: 0,
           sales: 0,
@@ -804,6 +854,15 @@ export default function App() {
         unitsLY += r.unitsLY;
         ticketsLY += r.ticketsLY;
         trafficLY += r.trafficLY;
+
+        if (isSensor && r.traffic > 0) {
+          sensorSales += r.sales;
+          sensorTickets += r.tickets;
+          sensorTraffic += r.traffic;
+        } else {
+          noSensorSales += r.sales;
+          noSensorTickets += r.tickets;
+        }
       });
 
       cumPpto += ppto;
@@ -814,15 +873,17 @@ export default function App() {
       const debtDay = sales - ppto;
       const debtCum = cumSales - cumPpto;
 
-      const conversion = traffic > 0 ? (tickets / traffic) * 100 : 0;
+      const conversion =
+        sensorTraffic > 0 ? (sensorTickets / sensorTraffic) * 100 : 0;
       const apf = tickets > 0 ? units / tickets : 0;
       const ppf = tickets > 0 ? sales / tickets : 0;
       const ppa = units > 0 ? sales / units : 0;
+      const sensorPPF = sensorTickets > 0 ? sensorSales / sensorTickets : ppf;
 
       const hasData = sales > 0 || tickets > 0 || traffic > 0;
       const lostConv =
-        traffic > 0 && tickets > 0
-          ? (tickets - traffic * convTargetFrac) * ppf
+        sensorTraffic > 0 && sensorTickets > 0
+          ? (sensorTickets - sensorTraffic * convTargetFrac) * sensorPPF
           : 0;
       const lostAPF =
         tickets > 0 && units > 0 ? (units - tickets * apfTarget) * ppa : 0;
@@ -830,10 +891,14 @@ export default function App() {
         tickets > 0 && sales > 0 ? sales - tickets * ppfTarget : 0;
       const lostPPA =
         units > 0 && sales > 0 ? sales - units * ppaTarget : 0;
-      const lostAllThree =
-        traffic > 0 && hasData
-          ? sales - traffic * convTargetFrac * ppfTarget
+
+      const lostSensorAllThree =
+        sensorTraffic > 0
+          ? sensorSales - sensorTraffic * convTargetFrac * ppfTarget
           : 0;
+      const lostNoSensorNet =
+        noSensorTickets > 0 ? noSensorSales - noSensorTickets * ppfTarget : 0;
+      const lostAllThree = hasData ? lostSensorAllThree + lostNoSensorNet : 0;
 
       return {
         ...meta,
@@ -848,6 +913,11 @@ export default function App() {
         unitsLY,
         ticketsLY,
         trafficLY,
+        sensorSales,
+        sensorTickets,
+        sensorTraffic,
+        noSensorSales,
+        noSensorTickets,
         cumPpto,
         cumSales,
         complianceDay,
@@ -877,23 +947,65 @@ export default function App() {
     const cumTicketsCutoff = sliceToCutoff.reduce((acc, d) => acc + d.tickets, 0);
     const cumTrafficCutoff = sliceToCutoff.reduce((acc, d) => acc + d.traffic, 0);
 
+    const cumSensorSalesCutoff = sliceToCutoff.reduce(
+      (acc, d) => acc + d.sensorSales,
+      0
+    );
+    const cumSensorTicketsCutoff = sliceToCutoff.reduce(
+      (acc, d) => acc + d.sensorTickets,
+      0
+    );
+    const cumSensorTrafficCutoff = sliceToCutoff.reduce(
+      (acc, d) => acc + d.sensorTraffic,
+      0
+    );
+    const cumNoSensorSalesCutoff = sliceToCutoff.reduce(
+      (acc, d) => acc + d.noSensorSales,
+      0
+    );
+    const cumNoSensorTicketsCutoff = sliceToCutoff.reduce(
+      (acc, d) => acc + d.noSensorTickets,
+      0
+    );
+
     const lySalesCutoff = sliceToCutoff.reduce((acc, d) => acc + d.salesLY, 0);
     const lyUnitsCutoff = sliceToCutoff.reduce((acc, d) => acc + d.unitsLY, 0);
     const lyTicketsCutoff = sliceToCutoff.reduce((acc, d) => acc + d.ticketsLY, 0);
     const lyTrafficCutoff = sliceToCutoff.reduce((acc, d) => acc + d.trafficLY, 0);
+
+    // Tráfico y facturas LY solo de tiendas con sensor
+    let lySensorTicketsCutoff = 0;
+    let lySensorTrafficCutoff = 0;
+    sensorStores.forEach((st) => {
+      const slice = (records.stores[st.id] || []).slice(0, effectiveCutoffDay);
+      slice.forEach((r) => {
+        if (r.trafficLY > 0) {
+          lySensorTicketsCutoff += r.ticketsLY;
+          lySensorTrafficCutoff += r.trafficLY;
+        }
+      });
+    });
 
     const cumCompliance =
       cumPptoCutoff > 0 ? (cumSalesCutoff / cumPptoCutoff) * 100 : 0;
     const cumDebt = cumSalesCutoff - cumPptoCutoff;
 
     const cumConversion =
-      cumTrafficCutoff > 0 ? (cumTicketsCutoff / cumTrafficCutoff) * 100 : 0;
+      cumSensorTrafficCutoff > 0
+        ? (cumSensorTicketsCutoff / cumSensorTrafficCutoff) * 100
+        : 0;
     const cumAPF = cumTicketsCutoff > 0 ? cumUnitsCutoff / cumTicketsCutoff : 0;
     const cumPPF = cumTicketsCutoff > 0 ? cumSalesCutoff / cumTicketsCutoff : 0;
     const cumPPA = cumUnitsCutoff > 0 ? cumSalesCutoff / cumUnitsCutoff : 0;
+    const cumSensorPPF =
+      cumSensorTicketsCutoff > 0
+        ? cumSensorSalesCutoff / cumSensorTicketsCutoff
+        : cumPPF;
 
     const lyConvCutoff =
-      lyTrafficCutoff > 0 ? (lyTicketsCutoff / lyTrafficCutoff) * 100 : 0;
+      lySensorTrafficCutoff > 0
+        ? (lySensorTicketsCutoff / lySensorTrafficCutoff) * 100
+        : 0;
     const lyAPFCutoff =
       lyTicketsCutoff > 0 ? lyUnitsCutoff / lyTicketsCutoff : 0;
     const lyPPFCutoff =
@@ -930,8 +1042,9 @@ export default function App() {
       cumSalesCutoff > 0 || cumTicketsCutoff > 0 || cumTrafficCutoff > 0;
 
     const impactConv =
-      cumTrafficCutoff > 0 && cumTicketsCutoff > 0
-        ? (cumTicketsCutoff - cumTrafficCutoff * convTargetFrac) * cumPPF
+      hasTrafficScope && cumSensorTrafficCutoff > 0 && cumSensorTicketsCutoff > 0
+        ? (cumSensorTicketsCutoff - cumSensorTrafficCutoff * convTargetFrac) *
+          cumSensorPPF
         : 0;
     const impactAPF =
       cumTicketsCutoff > 0 && cumUnitsCutoff > 0
@@ -945,12 +1058,22 @@ export default function App() {
       cumUnitsCutoff > 0 && cumSalesCutoff > 0
         ? cumSalesCutoff - cumUnitsCutoff * ppaTarget
         : 0;
-    const impactAllThree =
-      cumTrafficCutoff > 0 && hasActivityCutoff
-        ? cumSalesCutoff - cumTrafficCutoff * convTargetFrac * ppfTarget
-        : 0;
 
-    const getLeverStatus = (hasData, impactVal) => {
+    const impactAllThreeSensor =
+      cumSensorTrafficCutoff > 0
+        ? cumSensorSalesCutoff -
+          cumSensorTrafficCutoff * convTargetFrac * ppfTarget
+        : 0;
+    const impactAllThreeNoSensor =
+      cumNoSensorTicketsCutoff > 0
+        ? cumNoSensorSalesCutoff - cumNoSensorTicketsCutoff * ppfTarget
+        : 0;
+    const impactAllThree = hasActivityCutoff
+      ? impactAllThreeSensor + impactAllThreeNoSensor
+      : 0;
+
+    const getLeverStatus = (hasData, impactVal, isNotApplicable = false) => {
+      if (isNotApplicable) return { label: 'SIN SENSOR FQ', tone: 'neutral' };
       if (!hasData) return { label: 'SIN DATOS', tone: 'neutral' };
       if (impactVal >= 0) return { label: 'EN META', tone: 'green' };
       return { label: 'NEGATIVO', tone: 'red' };
@@ -964,9 +1087,11 @@ export default function App() {
         actual: cumConversion,
         target: config.targetConversion,
         simulatedSales: cumSalesCutoff - impactConv,
+        notApplicable: !hasTrafficScope,
         status: getLeverStatus(
-          cumTrafficCutoff > 0 && cumTicketsCutoff > 0,
-          impactConv
+          cumSensorTrafficCutoff > 0 && cumSensorTicketsCutoff > 0,
+          impactConv,
+          !hasTrafficScope
         ),
       },
       {
@@ -976,6 +1101,7 @@ export default function App() {
         actual: cumAPF,
         target: apfTarget,
         simulatedSales: cumSalesCutoff - impactAPF,
+        notApplicable: false,
         status: getLeverStatus(
           cumTicketsCutoff > 0 && cumUnitsCutoff > 0,
           impactAPF
@@ -988,6 +1114,7 @@ export default function App() {
         actual: cumPPF,
         target: ppfTarget,
         simulatedSales: cumSalesCutoff - impactPPF,
+        notApplicable: false,
         status: getLeverStatus(
           cumTicketsCutoff > 0 && cumSalesCutoff > 0,
           impactPPF
@@ -995,7 +1122,7 @@ export default function App() {
       },
     ];
 
-    const losingLevers = levers.filter((l) => l.impact < -1);
+    const losingLevers = levers.filter((l) => !l.notApplicable && l.impact < -1);
     losingLevers.sort((a, b) => a.impact - b.impact);
     const topLosingLever = losingLevers[0] || null;
 
@@ -1065,6 +1192,8 @@ export default function App() {
     }, 0);
 
     const storesList = visibleStores.map((st) => {
+      const stCanal = config.storeCanals?.[st.id] || st.canal;
+      const hasSensor = stCanal !== 'FQ';
       const rows = records.stores[st.id] || [];
       const slice = rows.slice(0, effectiveCutoffDay);
       const operatedDays = slice.filter((r) => r.operated).length;
@@ -1079,7 +1208,8 @@ export default function App() {
       const debt = sales - ppto;
       const varSalesYoYStore =
         salesLY > 0 ? ((sales - salesLY) / salesLY) * 100 : 0;
-      const conversion = traffic > 0 ? (tickets / traffic) * 100 : 0;
+      const conversion =
+        hasSensor && traffic > 0 ? (tickets / traffic) * 100 : null;
       const apf = tickets > 0 ? units / tickets : 0;
       const ppf = tickets > 0 ? sales / tickets : 0;
       const ppa = units > 0 ? sales / units : 0;
@@ -1088,7 +1218,8 @@ export default function App() {
 
       return {
         id: st.id,
-        canal: config.storeCanals?.[st.id] || st.canal,
+        canal: stCanal,
+        hasSensor,
         name: config.storeNames[st.id] || st.name,
         operatedDays,
         ppto,
@@ -1117,9 +1248,12 @@ export default function App() {
       storesWithSales.length > 0
         ? [...storesWithSales].sort((a, b) => b.compliance - a.compliance)[0]
         : null;
+    const sensorStoresWithConv = storesWithSales.filter(
+      (s) => s.hasSensor && s.conversion !== null && s.conversion > 0
+    );
     const bestConvStore =
-      storesWithSales.filter((s) => s.conversion > 0).length > 0
-        ? [...storesWithSales].sort((a, b) => b.conversion - a.conversion)[0]
+      sensorStoresWithConv.length > 0
+        ? [...sensorStoresWithConv].sort((a, b) => b.conversion - a.conversion)[0]
         : null;
     const bestPPFStore =
       storesWithSales.filter((s) => s.ppf > 0).length > 0
@@ -1128,13 +1262,19 @@ export default function App() {
     const avgSalesPerStore =
       visibleStores.length > 0 ? totalScopeSalesCutoff / visibleStores.length : 0;
 
+    // Alertas de captura: en tiendas FQ NO se exige tráfico (tráfico = 0 es normal)
     const warnings = [];
     STORES_CATALOG.forEach((st) => {
+      const stCanal = config.storeCanals?.[st.id] || st.canal;
+      const hasSensor = stCanal !== 'FQ';
       const storeLabel = config.storeNames[st.id] || st.id;
+
       (records.stores[st.id] || []).forEach((r) => {
-        if (r.sales > 0 && (r.tickets <= 0 || r.traffic <= 0)) {
+        if (r.sales > 0 && r.tickets <= 0) {
+          warnings.push(`${storeLabel} Día ${r.day}: Venta registrada sin facturas.`);
+        } else if (hasSensor && r.sales > 0 && r.traffic <= 0) {
           warnings.push(
-            `${storeLabel} Día ${r.day}: Venta registrada sin facturas o tráfico.`
+            `${storeLabel} Día ${r.day}: Tienda Q con venta registrada sin tráfico.`
           );
         }
         if (!r.operated && r.sales > 0) {
@@ -1147,6 +1287,7 @@ export default function App() {
 
     return {
       activeStores,
+      hasTrafficScope,
       daily,
       cutoffRow,
       monthPpto,
@@ -1209,13 +1350,16 @@ export default function App() {
   ]);
 
   // ============================================================================
-  // DATOS ORDENABLES PARA TODAS LAS TABLAS (1 CLIC POR COLUMNA)
+  // DATOS ORDENABLES PARA TODAS LAS TABLAS
   // ============================================================================
 
   const storesSummaryRanked = useMemo(() => {
     const sorted = [...analytics.storesList].sort((a, b) => b.sales - a.sales);
     return sorted.map((s, idx) => ({ ...s, rank: idx + 1 }));
   }, [analytics.storesList]);
+
+  const capturaStoreCanal = config.storeCanals?.[capturaStore] || 'Q';
+  const capturaIsFQ = capturaStoreCanal === 'FQ';
 
   const capturaStoreRows = useMemo(() => {
     const stRows = records.stores[capturaStore] || [];
@@ -1257,8 +1401,10 @@ export default function App() {
   const storeDetailFlatRows = useMemo(() => {
     return visibleStores
       .filter((st) => storeTabFilter === 'ALL' || storeTabFilter === st.id)
-      .flatMap((st) =>
-        (records.stores[st.id] || []).map((r, idx) => {
+      .flatMap((st) => {
+        const stCanal = config.storeCanals?.[st.id] || st.canal;
+        const hasSensor = stCanal !== 'FQ';
+        return (records.stores[st.id] || []).map((r, idx) => {
           const meta = getDayMetadata(
             r.day,
             config.year,
@@ -1267,7 +1413,8 @@ export default function App() {
             eventsMap
           );
           const comp = r.ppto > 0 ? (r.sales / r.ppto) * 100 : 0;
-          const conv = r.traffic > 0 ? (r.tickets / r.traffic) * 100 : 0;
+          const conv =
+            hasSensor && r.traffic > 0 ? (r.tickets / r.traffic) * 100 : null;
           const apf = r.tickets > 0 ? r.units / r.tickets : 0;
           const ppf = r.tickets > 0 ? r.sales / r.tickets : 0;
           const ppa = r.units > 0 ? r.sales / r.units : 0;
@@ -1276,7 +1423,8 @@ export default function App() {
             ...r,
             idx,
             storeId: st.id,
-            canal: config.storeCanals?.[st.id] || st.canal,
+            canal: stCanal,
+            hasSensor,
             storeName: config.storeNames[st.id] || st.name,
             dateStr: meta.dateStr,
             dayName: meta.dayName,
@@ -1287,8 +1435,8 @@ export default function App() {
             ppa,
             debt,
           };
-        })
-      );
+        });
+      });
   }, [visibleStores, storeTabFilter, records.stores, config, eventsMap]);
 
   const semaforoSort = useSortableRows(analytics.levers);
@@ -1304,7 +1452,7 @@ export default function App() {
   const paramsCalendarSort = useSortableRows(analytics.daily, 'day', 'asc');
 
   // ============================================================================
-  // HANDLERS DE EDICIÓN EN TABLAS Y FORMULARIO RÁPIDO
+  // HANDLERS DE EDICIÓN
   // ============================================================================
 
   const handleStoreCellEdit = (storeId, dayIdx, field, value) => {
@@ -1364,9 +1512,9 @@ export default function App() {
       showToast('Base sincronizada correctamente con Firebase en todos los dispositivos.');
     } else {
       showToast(
-        syncError
-          ? `Error Firebase: ${syncError}`
-          : 'No se pudo conectar con Firebase. Revisa tu conexión.'
+        syncError?.short
+          ? `Error Firebase: ${syncError.short}`
+          : 'No se pudo conectar con Firebase.'
       );
     }
   };
@@ -1403,8 +1551,8 @@ export default function App() {
           className="w-full bg-transparent text-slate-950 font-extrabold text-xs sm:text-sm text-center focus:outline-none cursor-pointer"
         >
           <option value="ALL">Todos (FQ + Q · {STORES_CATALOG.length} tiendas)</option>
-          <option value="FQ">FQ · Franquicia Quest</option>
-          <option value="Q">Q · Quest</option>
+          <option value="FQ">FQ · Franquicia Quest (Sin sensor tráfico)</option>
+          <option value="Q">Q · Quest (Con sensor tráfico)</option>
         </select>
       </div>
 
@@ -1490,7 +1638,7 @@ export default function App() {
         </div>
       )}
 
-      {/* MODAL DE CARGUE MASIVO DESDE EXCEL (PPTO O AÑO PASADO DEL MES) */}
+      {/* MODAL DE CARGUE MASIVO DESDE EXCEL */}
       {bulkModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 backdrop-blur-xs p-4">
           <div className="bg-white rounded-2xl max-w-3xl w-full shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[90vh]">
@@ -1526,7 +1674,7 @@ export default function App() {
                     <option value="salesLY">2. Venta Año Pasado LY ($)</option>
                     <option value="unitsLY">3. Unidades Año Pasado LY (#)</option>
                     <option value="ticketsLY">4. Facturas Año Pasado LY (#)</option>
-                    <option value="trafficLY">5. Tráfico Año Pasado LY (#)</option>
+                    <option value="trafficLY">5. Tráfico Año Pasado LY (# · Solo Q)</option>
                   </select>
                 </div>
 
@@ -1622,7 +1770,7 @@ export default function App() {
                 Zona_FQ_Q_v4
               </span>
 
-              {/* SELECTOR DE MES Y AÑO (BASE INDEPENDIENTE EN FIREBASE) */}
+              {/* SELECTOR DE MES Y AÑO */}
               <div className="inline-flex items-center gap-1 bg-sky-50 border border-sky-200 rounded-lg px-2 py-1">
                 <Calendar className="w-3.5 h-3.5 text-[#0284C7]" />
                 <select
@@ -1661,13 +1809,13 @@ export default function App() {
                 </select>
               </div>
 
-              {/* INDICADOR ESTABLE DE NUBE FIREBASE (CLIC PARA VERIFICAR) */}
+              {/* INDICADOR DE NUBE FIREBASE */}
               <button
                 type="button"
                 onClick={handleManualSyncClick}
                 title={
-                  syncError
-                    ? `Error de nube: ${syncError} (Clic para reintentar)`
+                  syncError?.detail
+                    ? `${syncError.short}: ${syncError.detail}`
                     : 'Conectado en tiempo real con Firebase Firestore. Haz clic para forzar sincronización.'
                 }
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-bold border transition-colors cursor-pointer ${
@@ -1701,7 +1849,7 @@ export default function App() {
                     ? 'Guardando...'
                     : syncStatus === 'connecting'
                     ? 'Conectando...'
-                    : 'Sin conexión nube'}
+                    : syncError?.short || 'Sin conexión nube'}
                 </span>
                 <RefreshCw className="w-3 h-3 opacity-70" />
               </button>
@@ -1819,6 +1967,52 @@ export default function App() {
         </div>
       </div>
 
+      {/* BANNER DE DIAGNÓSTICO CUANDO FIREBASE REPORTA ERROR DE PERMISOS O CONEXIÓN */}
+      {syncStatus === 'error' && syncError && (
+        <div className="max-w-[1440px] mx-auto px-3 sm:px-6 mt-3">
+          <div className="bg-rose-50 border border-rose-300 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="flex items-start gap-2.5">
+              <CloudOff className="w-5 h-5 text-[#E11D48] shrink-0 mt-0.5" />
+              <div>
+                <div className="font-extrabold text-[#E11D48]">
+                  Alerta Nube Firebase: {syncError.short}
+                </div>
+                <div className="text-slate-950 mt-0.5">{syncError.detail}</div>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {syncError.code === 'permission-denied' && (
+                <button
+                  type="button"
+                  onClick={handleCopyFirestoreRules}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-extrabold bg-white text-slate-950 border border-rose-300 hover:bg-rose-100 cursor-pointer"
+                >
+                  {copiedRules ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-[#059669]" />
+                      <span>¡Reglas copiadas!</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>Copiar reglas Firestore</span>
+                    </>
+                  )}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleManualSyncClick}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-extrabold bg-[#E11D48] text-white hover:bg-rose-700 cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Reintentar conexión</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* CONTENEDOR CENTRAL */}
       <div className="max-w-[1440px] mx-auto px-3 sm:px-6 mt-4">
         {/* ====================================================================
@@ -1881,7 +2075,7 @@ export default function App() {
               >
                 <span>
                   {analytics.warnings.length === 0
-                    ? 'Controles: OK'
+                    ? 'Controles: OK (FQ sin sensor de tráfico admitido en 0)'
                     : `Controles: ${analytics.warnings.length} alerta(s) de captura detectada(s)`}
                 </span>
                 <span className="text-[11px] font-semibold text-slate-950">
@@ -1973,7 +2167,9 @@ export default function App() {
                   {fmtMillions(analytics.impactAllThree, 1, true)}
                 </div>
                 <div className="text-xs text-slate-950 mt-1.5 font-medium">
-                  Neto Conv. + APF + PPF
+                  {analytics.hasTrafficScope
+                    ? 'Neto Conv. (Q) + APF + PPF'
+                    : 'Neto APF + PPF (FQ sin tráfico)'}
                 </div>
               </div>
 
@@ -2007,13 +2203,15 @@ export default function App() {
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
               <div className="bg-white rounded-xl p-3.5 border border-slate-200 shadow-xs">
                 <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
-                  CONVERSIÓN
+                  CONVERSIÓN {canalFilter === 'ALL' && storeFilter === 'ALL' ? '(SOLO Q)' : ''}
                 </div>
                 <div className="text-2xl font-black text-slate-950 mt-1.5">
-                  {fmtPct(analytics.cumConversion, 1)}
+                  {analytics.hasTrafficScope ? fmtPct(analytics.cumConversion, 1) : 'N/A'}
                 </div>
                 <div className="text-xs mt-1.5 font-semibold min-h-[16px]">
-                  {analytics.cumTrafficCutoff > 0 && analytics.cumTicketsCutoff > 0 ? (
+                  {!analytics.hasTrafficScope ? (
+                    <span className="text-slate-600">FQ sin sensor de tráfico</span>
+                  ) : analytics.cumTrafficCutoff > 0 && analytics.cumTicketsCutoff > 0 ? (
                     <span className={getSignedTextColor(analytics.impactConv)}>
                       {analytics.impactConv < 0 ? '▼ Venta perdida ' : '▲ A favor '}
                       {fmtMillions(analytics.impactConv, 2, true)}
@@ -2084,10 +2282,14 @@ export default function App() {
                   TRÁFICO ACUMULADO
                 </div>
                 <div className="text-2xl font-black text-slate-950 mt-1.5">
-                  {fmtInt(analytics.cumTrafficCutoff, true)}
+                  {analytics.hasTrafficScope
+                    ? fmtInt(analytics.cumTrafficCutoff, true)
+                    : 'Sin sensor'}
                 </div>
                 <div className="text-xs text-slate-950 mt-1.5 font-medium">
-                  Visitas acumuladas al corte
+                  {analytics.hasTrafficScope
+                    ? 'Visitas acumuladas (tiendas Q)'
+                    : 'FQ no registra conteo tráfico'}
                 </div>
               </div>
 
@@ -2107,9 +2309,7 @@ export default function App() {
               </div>
             </div>
 
-            {/* ================================================================
-                PRIMERA IMAGEN: PPTO VS VENTA POR DÍA (MODERNO CON DEGRADADO Y ETIQUETAS HORIZONTALES NITIDAS)
-               ================================================================ */}
+            {/* PPTO VS VENTA POR DÍA */}
             <div className="space-y-3">
               <div className="bg-slate-200/80 text-[#0F172A] px-4 py-2 rounded-lg font-extrabold text-xs sm:text-sm uppercase tracking-wider border border-slate-300">
                 EVOLUCIÓN DIARIA: PRESUPUESTO VS VENTA POR DÍA ($)
@@ -2184,9 +2384,7 @@ export default function App() {
               </div>
             </div>
 
-            {/* ================================================================
-                SEGUNDA IMAGEN: CUMPLIMIENTO POR SEMANA Y EVENTO CON DEGRADADOS Y ETIQUETAS NITIDAS
-               ================================================================ */}
+            {/* CUMPLIMIENTO POR SEMANA Y POR EVENTO */}
             <div className="space-y-3">
               <div className="bg-slate-200/80 text-[#0F172A] px-4 py-2 rounded-lg font-extrabold text-xs sm:text-sm uppercase tracking-wider border border-slate-300">
                 CUMPLIMIENTO POR SEMANA Y POR EVENTO
@@ -2343,7 +2541,7 @@ export default function App() {
             </div>
 
             {/* ================================================================
-                TERCERA IMAGEN: CURVAS DE TENDENCIA CON ÁREA DEGRADADA Y ETIQUETAS HORIZONTALES
+                CURVAS DE TENDENCIA DIARIA: CADA GRÁFICO APARTE EN ANCHO COMPLETO
                ================================================================ */}
             <div className="space-y-4">
               <div className="bg-slate-200/80 text-[#0F172A] px-4 py-2 rounded-lg font-extrabold text-xs sm:text-sm uppercase tracking-wider border border-slate-300">
@@ -2351,16 +2549,23 @@ export default function App() {
               </div>
 
               <div className="grid grid-cols-1 gap-4">
+                {/* 1. CONVERSIÓN (%) — ANCHO COMPLETO */}
                 <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-                  <h3 className="text-center text-base font-extrabold text-slate-950 mb-3">
-                    Tendencia diaria: Conversión (%)
-                  </h3>
+                  <div className="flex flex-wrap items-center justify-center gap-2 mb-3">
+                    <h3 className="text-center text-base font-extrabold text-slate-950">
+                      Tendencia diaria: Conversión (%)
+                    </h3>
+                    {!analytics.hasTrafficScope && (
+                      <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-700 border border-slate-300">
+                        FQ no cuenta con sensor de tráfico
+                      </span>
+                    )}
+                  </div>
                   <div className="h-80 w-full">
                     <ResponsiveContainer width="100%" height="100%">
                       <AreaChart
                         data={analytics.daily.map((d) => ({
                           day: String(d.day).padStart(2, '0'),
-                          fullDate: d.shortLabel,
                           valor: Number(d.conversion.toFixed(1)),
                         }))}
                         margin={{ top: 26, right: 20, left: 4, bottom: 16 }}
@@ -2410,126 +2615,126 @@ export default function App() {
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                  <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-                    <h3 className="text-center text-base font-extrabold text-slate-950 mb-3">
-                      Tendencia diaria: APF (Artículos por factura)
-                    </h3>
-                    <div className="h-80 w-full">
-                      <ResponsiveContainer width="100%" height="100%">
-                        <AreaChart
-                          data={analytics.daily.map((d) => ({
-                            day: String(d.day).padStart(2, '0'),
-                            valor: Number(d.apf.toFixed(2)),
-                          }))}
-                          margin={{ top: 26, right: 18, left: 0, bottom: 16 }}
+                {/* 2. APF (ARTÍCULOS POR FACTURA) — APARTE EN ANCHO COMPLETO */}
+                <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+                  <h3 className="text-center text-base font-extrabold text-slate-950 mb-3">
+                    Tendencia diaria: APF (Artículos por factura)
+                  </h3>
+                  <div className="h-80 w-full">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <AreaChart
+                        data={analytics.daily.map((d) => ({
+                          day: String(d.day).padStart(2, '0'),
+                          valor: Number(d.apf.toFixed(2)),
+                        }))}
+                        margin={{ top: 26, right: 20, left: 4, bottom: 16 }}
+                      >
+                        <defs>
+                          <linearGradient id="gradApfArea" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="5%" stopColor="#0284C7" stopOpacity={0.25} />
+                            <stop offset="95%" stopColor="#0284C7" stopOpacity={0.01} />
+                          </linearGradient>
+                        </defs>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
+                        <XAxis
+                          dataKey="day"
+                          interval={0}
+                          tick={{ fill: '#09090B', fontSize: 11, fontWeight: 700 }}
+                        />
+                        <YAxis
+                          tick={{ fill: '#09090B', fontSize: 11, fontWeight: 600 }}
+                          width={46}
+                        />
+                        <Tooltip
+                          formatter={(v) => [v, 'APF']}
+                          labelFormatter={(d) => `Día ${d} ${activeMonthShort}`}
+                          contentStyle={MODERN_TOOLTIP_STYLE}
+                        />
+                        <Area
+                          type="monotone"
+                          dataKey="valor"
+                          name="APF"
+                          stroke="#0284C7"
+                          strokeWidth={3}
+                          fill="url(#gradApfArea)"
+                          dot={{ r: 4, fill: '#0284C7', strokeWidth: 2, stroke: '#fff' }}
+                          activeDot={{ r: 6, strokeWidth: 3, stroke: '#fff' }}
                         >
-                          <defs>
-                            <linearGradient id="gradApfArea" x1="0" y1="0" x2="0" y2="1">
-                              <stop offset="5%" stopColor="#0284C7" stopOpacity={0.25} />
-                              <stop offset="95%" stopColor="#0284C7" stopOpacity={0.01} />
-                            </linearGradient>
-                          </defs>
-                          <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
-                          <XAxis
-                            dataKey="day"
-                            interval={1}
-                            tick={{ fill: '#09090B', fontSize: 11, fontWeight: 700 }}
-                          />
-                          <YAxis
-                            tick={{ fill: '#09090B', fontSize: 11, fontWeight: 600 }}
-                            width={42}
-                          />
-                          <Tooltip
-                            formatter={(v) => [v, 'APF']}
-                            labelFormatter={(d) => `Día ${d} ${activeMonthShort}`}
-                            contentStyle={MODERN_TOOLTIP_STYLE}
-                          />
-                          <Area
-                            type="monotone"
+                          <LabelList
                             dataKey="valor"
-                            name="APF"
-                            stroke="#0284C7"
-                            strokeWidth={3}
-                            fill="url(#gradApfArea)"
-                            dot={{ r: 3.5, fill: '#0284C7', strokeWidth: 2, stroke: '#fff' }}
-                            activeDot={{ r: 6, strokeWidth: 3, stroke: '#fff' }}
-                          >
-                            <LabelList
-                              dataKey="valor"
-                              position="top"
-                              offset={8}
-                              formatter={(v) => (v > 0 ? v : '')}
-                              style={{ fill: '#09090B', fontSize: 10.5, fontWeight: 800 }}
-                            />
-                          </Area>
-                        </AreaChart>
-                      </ResponsiveContainer>
-                    </div>
+                            position="top"
+                            offset={8}
+                            formatter={(v) => (v > 0 ? v : '')}
+                            style={{ fill: '#09090B', fontSize: 10.5, fontWeight: 800 }}
+                          />
+                        </Area>
+                      </AreaChart>
+                    </ResponsiveContainer>
                   </div>
+                </div>
 
-                  <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-                    <h3 className="text-center text-base font-extrabold text-slate-950 mb-3">
-                      Tendencia diaria: PPF (Promedio por factura $)
-                    </h3>
-                    <div className="h-80 w-full">
-                      <ResponsiveContainer width="100%" height="100%">
-                        <AreaChart
-                          data={analytics.daily.map((d) => ({
-                            day: String(d.day).padStart(2, '0'),
-                            valor: Math.round(d.ppf),
-                          }))}
-                          margin={{ top: 26, right: 18, left: 8, bottom: 16 }}
+                {/* 3. PPF (PROMEDIO POR FACTURA $) — APARTE EN ANCHO COMPLETO */}
+                <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+                  <h3 className="text-center text-base font-extrabold text-slate-950 mb-3">
+                    Tendencia diaria: PPF (Promedio por factura $)
+                  </h3>
+                  <div className="h-80 w-full">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <AreaChart
+                        data={analytics.daily.map((d) => ({
+                          day: String(d.day).padStart(2, '0'),
+                          valor: Math.round(d.ppf),
+                        }))}
+                        margin={{ top: 26, right: 20, left: 8, bottom: 16 }}
+                      >
+                        <defs>
+                          <linearGradient id="gradPpfArea" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="5%" stopColor="#4F46E5" stopOpacity={0.25} />
+                            <stop offset="95%" stopColor="#4F46E5" stopOpacity={0.01} />
+                          </linearGradient>
+                        </defs>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
+                        <XAxis
+                          dataKey="day"
+                          interval={0}
+                          tick={{ fill: '#09090B', fontSize: 11, fontWeight: 700 }}
+                        />
+                        <YAxis
+                          tickFormatter={(v) => `$${Math.round(v / 1000)}k`}
+                          tick={{ fill: '#09090B', fontSize: 11, fontWeight: 600 }}
+                          width={54}
+                        />
+                        <Tooltip
+                          formatter={(v) => [fmtCOP(v), 'PPF']}
+                          labelFormatter={(d) => `Día ${d} ${activeMonthShort}`}
+                          contentStyle={MODERN_TOOLTIP_STYLE}
+                        />
+                        <Area
+                          type="monotone"
+                          dataKey="valor"
+                          name="PPF ($)"
+                          stroke="#4F46E5"
+                          strokeWidth={3}
+                          fill="url(#gradPpfArea)"
+                          dot={{ r: 4, fill: '#4F46E5', strokeWidth: 2, stroke: '#fff' }}
+                          activeDot={{ r: 6, strokeWidth: 3, stroke: '#fff' }}
                         >
-                          <defs>
-                            <linearGradient id="gradPpfArea" x1="0" y1="0" x2="0" y2="1">
-                              <stop offset="5%" stopColor="#4F46E5" stopOpacity={0.25} />
-                              <stop offset="95%" stopColor="#4F46E5" stopOpacity={0.01} />
-                            </linearGradient>
-                          </defs>
-                          <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
-                          <XAxis
-                            dataKey="day"
-                            interval={1}
-                            tick={{ fill: '#09090B', fontSize: 11, fontWeight: 700 }}
-                          />
-                          <YAxis
-                            tickFormatter={(v) => `$${Math.round(v / 1000)}k`}
-                            tick={{ fill: '#09090B', fontSize: 11, fontWeight: 600 }}
-                            width={52}
-                          />
-                          <Tooltip
-                            formatter={(v) => [fmtCOP(v), 'PPF']}
-                            labelFormatter={(d) => `Día ${d} ${activeMonthShort}`}
-                            contentStyle={MODERN_TOOLTIP_STYLE}
-                          />
-                          <Area
-                            type="monotone"
+                          <LabelList
                             dataKey="valor"
-                            name="PPF ($)"
-                            stroke="#4F46E5"
-                            strokeWidth={3}
-                            fill="url(#gradPpfArea)"
-                            dot={{ r: 3.5, fill: '#4F46E5', strokeWidth: 2, stroke: '#fff' }}
-                            activeDot={{ r: 6, strokeWidth: 3, stroke: '#fff' }}
-                          >
-                            <LabelList
-                              dataKey="valor"
-                              position="top"
-                              offset={8}
-                              formatter={(v) => (v > 0 ? `$${Math.round(v / 1000)}k` : '')}
-                              style={{ fill: '#09090B', fontSize: 10.5, fontWeight: 800 }}
-                            />
-                          </Area>
-                        </AreaChart>
-                      </ResponsiveContainer>
-                    </div>
+                            position="top"
+                            offset={8}
+                            formatter={(v) => (v > 0 ? `$${Math.round(v / 1000)}k` : '')}
+                            style={{ fill: '#09090B', fontSize: 10.5, fontWeight: 800 }}
+                          />
+                        </Area>
+                      </AreaChart>
+                    </ResponsiveContainer>
                   </div>
                 </div>
               </div>
             </div>
 
-            {/* SECCIÓN 6: VENTA PERDIDA REAL POR PALANCA Y SEMÁFORO */}
+            {/* VENTA PERDIDA REAL POR PALANCA Y SEMÁFORO */}
             <div className="space-y-3">
               <div className="bg-slate-200/80 text-[#0F172A] px-4 py-2 rounded-lg font-extrabold text-xs sm:text-sm uppercase tracking-wider border border-slate-300">
                 VENTA PERDIDA REAL POR PALANCA Y SEMÁFORO DE ZONA
@@ -2546,7 +2751,7 @@ export default function App() {
                         layout="vertical"
                         data={[
                           {
-                            name: 'Neto 3 KPIs',
+                            name: 'Neto Palancas',
                             val: Number((analytics.impactAllThree / 1_000_000).toFixed(2)),
                           },
                           {
@@ -2558,7 +2763,9 @@ export default function App() {
                             val: Number((analytics.impactAPF / 1_000_000).toFixed(2)),
                           },
                           {
-                            name: 'Conversión',
+                            name: analytics.hasTrafficScope
+                              ? 'Conversión (Q)'
+                              : 'Conv. (Sin sensor)',
                             val: Number((analytics.impactConv / 1_000_000).toFixed(2)),
                           },
                         ]}
@@ -2569,8 +2776,8 @@ export default function App() {
                         <YAxis
                           type="category"
                           dataKey="name"
-                          tick={{ fontSize: 12, fontWeight: 700, fill: '#09090B' }}
-                          width={88}
+                          tick={{ fontSize: 11.5, fontWeight: 700, fill: '#09090B' }}
+                          width={110}
                         />
                         <ReferenceLine x={0} stroke="#09090B" />
                         <Tooltip
@@ -2696,7 +2903,7 @@ export default function App() {
               </div>
             </div>
 
-            {/* SECCIÓN 7: ESTE AÑO VS AÑO PASADO */}
+            {/* ESTE AÑO VS AÑO PASADO */}
             <div className="space-y-3">
               <div className="bg-slate-200/80 text-[#0F172A] px-4 py-2 rounded-lg font-extrabold text-xs sm:text-sm uppercase tracking-wider border border-slate-300">
                 ESTE AÑO VS AÑO PASADO (acumulado al corte · {activeScopeLabel})
@@ -2742,15 +2949,22 @@ export default function App() {
                     TRÁFICO VS AÑO PASADO
                   </div>
                   <div
-                    className={`text-xl font-black mt-1 ${getSignedTextColor(
-                      analytics.varTrafficYoY
-                    )}`}
+                    className={`text-xl font-black mt-1 ${
+                      analytics.hasTrafficScope
+                        ? getSignedTextColor(analytics.varTrafficYoY)
+                        : 'text-slate-600'
+                    }`}
                   >
-                    {fmtPct(analytics.varTrafficYoY, 1, true)}
+                    {analytics.hasTrafficScope
+                      ? fmtPct(analytics.varTrafficYoY, 1, true)
+                      : 'N/A'}
                   </div>
                   <div className="text-[11px] text-slate-950 mt-1">
-                    Este año {fmtInt(analytics.cumTrafficCutoff)} vs{' '}
-                    {fmtInt(analytics.lyTrafficCutoff)}
+                    {analytics.hasTrafficScope
+                      ? `Este año ${fmtInt(analytics.cumTrafficCutoff)} vs ${fmtInt(
+                          analytics.lyTrafficCutoff
+                        )}`
+                      : 'FQ sin sensor tráfico'}
                   </div>
                 </div>
 
@@ -2759,16 +2973,26 @@ export default function App() {
                     CONVERSIÓN VS AÑO PASADO
                   </div>
                   <div
-                    className={`text-xl font-black mt-1 ${getSignedTextColor(
-                      analytics.varConvPP
-                    )}`}
+                    className={`text-xl font-black mt-1 ${
+                      analytics.hasTrafficScope
+                        ? getSignedTextColor(analytics.varConvPP)
+                        : 'text-slate-600'
+                    }`}
                   >
-                    {analytics.varConvPP > 0 ? '+' : ''}
-                    {fmtDec(analytics.varConvPP, 1)} pp
+                    {analytics.hasTrafficScope
+                      ? `${analytics.varConvPP > 0 ? '+' : ''}${fmtDec(
+                          analytics.varConvPP,
+                          1
+                        )} pp`
+                      : 'N/A'}
                   </div>
                   <div className="text-[11px] text-slate-950 mt-1">
-                    Este año {fmtPct(analytics.cumConversion, 1)} vs{' '}
-                    {fmtPct(analytics.lyConvCutoff, 1)}
+                    {analytics.hasTrafficScope
+                      ? `Este año ${fmtPct(analytics.cumConversion, 1)} vs ${fmtPct(
+                          analytics.lyConvCutoff,
+                          1
+                        )}`
+                      : 'FQ sin sensor tráfico'}
                   </div>
                 </div>
 
@@ -2856,8 +3080,18 @@ export default function App() {
                         { name: 'PPA', val: Number(analytics.varPPAYoY.toFixed(1)) },
                         { name: 'PPF', val: Number(analytics.varPPFYoY.toFixed(1)) },
                         { name: 'APF', val: Number(analytics.varAPFYoY.toFixed(1)) },
-                        { name: 'Conversión', val: Number(analytics.varConvPP.toFixed(1)) },
-                        { name: 'Tráfico', val: Number(analytics.varTrafficYoY.toFixed(1)) },
+                        ...(analytics.hasTrafficScope
+                          ? [
+                              {
+                                name: 'Conversión',
+                                val: Number(analytics.varConvPP.toFixed(1)),
+                              },
+                              {
+                                name: 'Tráfico',
+                                val: Number(analytics.varTrafficYoY.toFixed(1)),
+                              },
+                            ]
+                          : []),
                         { name: 'Facturas', val: Number(analytics.varTicketsYoY.toFixed(1)) },
                         { name: 'Unidades', val: Number(analytics.varUnitsYoY.toFixed(1)) },
                         { name: 'Venta', val: Number(analytics.varSalesYoY.toFixed(1)) },
@@ -2920,7 +3154,7 @@ export default function App() {
               </div>
             </div>
 
-            {/* SECCIÓN 8: DESEMPEÑO POR TIENDA */}
+            {/* DESEMPEÑO POR TIENDA */}
             <div className="space-y-4">
               <div className="bg-slate-200/80 text-[#0F172A] px-4 py-2 rounded-lg font-extrabold text-xs sm:text-sm uppercase tracking-wider border border-slate-300">
                 DESEMPEÑO POR TIENDA · {activeCanalTitle}
@@ -2953,13 +3187,15 @@ export default function App() {
 
                 <div className="bg-white rounded-xl p-3 border border-slate-200 shadow-xs">
                   <div className="text-[10px] font-extrabold uppercase text-slate-950">
-                    MAYOR CONVERSIÓN
+                    MAYOR CONVERSIÓN (Q)
                   </div>
                   <div className="text-sm font-black text-slate-950 mt-1 truncate">
-                    {analytics.bestConvStore ? analytics.bestConvStore.name : '-'}
+                    {analytics.bestConvStore ? analytics.bestConvStore.name : 'N/A (FQ)'}
                   </div>
                   <div className="text-[11px] text-slate-950 mt-1">
-                    Conv: {fmtPct(analytics.bestConvStore?.conversion || 0, 1)}
+                    {analytics.bestConvStore
+                      ? `Conv: ${fmtPct(analytics.bestConvStore.conversion, 1)}`
+                      : 'Sin sensor tráfico'}
                   </div>
                 </div>
 
@@ -3085,7 +3321,7 @@ export default function App() {
                         <option value="sales">Venta ($M)</option>
                         <option value="compliance">% cumplimiento</option>
                         <option value="varSalesYoY">Crec. vs Año Pasado (%)</option>
-                        <option value="conversion">Conversión (%)</option>
+                        <option value="conversion">Conversión (% · Solo Q)</option>
                         <option value="apf">APF</option>
                         <option value="ppf">PPF ($k)</option>
                         <option value="ppa">PPA ($k)</option>
@@ -3106,7 +3342,9 @@ export default function App() {
                         case 'varSalesYoY':
                           return Number(s.varSalesYoY.toFixed(1));
                         case 'conversion':
-                          return Number(s.conversion.toFixed(1));
+                          return s.conversion !== null
+                            ? Number(s.conversion.toFixed(1))
+                            : 0;
                         case 'apf':
                           return Number(s.apf.toFixed(2));
                         case 'ppf':
@@ -3119,7 +3357,12 @@ export default function App() {
                           return 0;
                       }
                     };
-                    const rankingData = [...analytics.storesList]
+                    const baseRankingList =
+                      rankingIndicator === 'conversion'
+                        ? analytics.storesList.filter((s) => s.hasSensor)
+                        : analytics.storesList;
+
+                    const rankingData = [...baseRankingList]
                       .map((s) => ({
                         name: `[${s.canal}] ${s.name}`,
                         valor: extractVal(s),
@@ -3246,13 +3489,25 @@ export default function App() {
                       { label: 'Venta del día de corte ($)', val: fmtCOP(analytics.cutoffRow.sales), cls: 'text-slate-950' },
                       { label: 'Unidades acumuladas', val: fmtInt(analytics.cumUnitsCutoff), cls: 'text-slate-950' },
                       { label: 'Facturas acumuladas', val: fmtInt(analytics.cumTicketsCutoff), cls: 'text-slate-950' },
-                      { label: 'Tráfico acumulado', val: fmtInt(analytics.cumTrafficCutoff), cls: 'text-slate-950' },
-                      { label: 'Conversión (%)', val: fmtPct(analytics.cumConversion, 2), cls: 'text-slate-950' },
+                      {
+                        label: 'Tráfico acumulado',
+                        val: analytics.hasTrafficScope
+                          ? fmtInt(analytics.cumTrafficCutoff)
+                          : 'N/A (FQ sin sensor)',
+                        cls: 'text-slate-950',
+                      },
+                      {
+                        label: 'Conversión (%)',
+                        val: analytics.hasTrafficScope
+                          ? fmtPct(analytics.cumConversion, 2)
+                          : 'N/A (FQ sin sensor)',
+                        cls: 'text-slate-950',
+                      },
                       { label: 'APF (Artículos por factura)', val: fmtDec(analytics.cumAPF, 2), cls: 'text-slate-950' },
                       { label: 'PPF (Promedio por factura)', val: fmtCOP(analytics.cumPPF), cls: 'text-slate-950' },
                       { label: 'PPA (Precio por artículo)', val: fmtCOP(analytics.cumPPA), cls: 'text-slate-950' },
                       {
-                        label: 'Venta perdida (−) / A favor (+) (Neto 3 KPIs)',
+                        label: 'Venta perdida (−) / A favor (+) (Neto Palancas)',
                         val: fmtCOP(analytics.impactAllThree),
                         cls: getSignedTextColor(analytics.impactAllThree),
                       },
@@ -3300,17 +3555,40 @@ export default function App() {
                     </tr>
                     <tr>
                       <td className="py-2.5 px-4 font-semibold text-slate-950">Tráfico (#)</td>
-                      <td className="py-2.5 px-3 text-right font-bold text-slate-950">{fmtInt(analytics.cumTrafficCutoff)}</td>
-                      <td className="py-2.5 px-3 text-right text-slate-950">{fmtInt(analytics.lyTrafficCutoff)}</td>
-                      <td className={`py-2.5 px-4 text-right font-extrabold ${getSignedTextColor(analytics.varTrafficYoY)}`}>{fmtPct(analytics.varTrafficYoY, 1, true)}</td>
+                      <td className="py-2.5 px-3 text-right font-bold text-slate-950">
+                        {analytics.hasTrafficScope ? fmtInt(analytics.cumTrafficCutoff) : 'N/A'}
+                      </td>
+                      <td className="py-2.5 px-3 text-right text-slate-950">
+                        {analytics.hasTrafficScope ? fmtInt(analytics.lyTrafficCutoff) : 'N/A'}
+                      </td>
+                      <td
+                        className={`py-2.5 px-4 text-right font-extrabold ${
+                          analytics.hasTrafficScope
+                            ? getSignedTextColor(analytics.varTrafficYoY)
+                            : 'text-slate-600'
+                        }`}
+                      >
+                        {analytics.hasTrafficScope ? fmtPct(analytics.varTrafficYoY, 1, true) : 'N/A'}
+                      </td>
                     </tr>
                     <tr>
                       <td className="py-2.5 px-4 font-semibold text-slate-950">Conversión (%)</td>
-                      <td className="py-2.5 px-3 text-right font-bold text-slate-950">{fmtPct(analytics.cumConversion, 1)}</td>
-                      <td className="py-2.5 px-3 text-right text-slate-950">{fmtPct(analytics.lyConvCutoff, 1)}</td>
-                      <td className={`py-2.5 px-4 text-right font-extrabold ${getSignedTextColor(analytics.varConvPP)}`}>
-                        {analytics.varConvPP > 0 ? '+' : ''}
-                        {fmtDec(analytics.varConvPP, 1)} pp
+                      <td className="py-2.5 px-3 text-right font-bold text-slate-950">
+                        {analytics.hasTrafficScope ? fmtPct(analytics.cumConversion, 1) : 'N/A'}
+                      </td>
+                      <td className="py-2.5 px-3 text-right text-slate-950">
+                        {analytics.hasTrafficScope ? fmtPct(analytics.lyConvCutoff, 1) : 'N/A'}
+                      </td>
+                      <td
+                        className={`py-2.5 px-4 text-right font-extrabold ${
+                          analytics.hasTrafficScope
+                            ? getSignedTextColor(analytics.varConvPP)
+                            : 'text-slate-600'
+                        }`}
+                      >
+                        {analytics.hasTrafficScope
+                          ? `${analytics.varConvPP > 0 ? '+' : ''}${fmtDec(analytics.varConvPP, 1)} pp`
+                          : 'N/A'}
                       </td>
                     </tr>
                     <tr>
@@ -3459,7 +3737,7 @@ export default function App() {
         )}
 
         {/* ====================================================================
-            PESTAÑA 3: CAPTURA POR TIENDA Y DÍA (VENTA REAL + AÑO PASADO LY POR TIENDA)
+            PESTAÑA 3: CAPTURA POR TIENDA Y DÍA
            ==================================================================== */}
         {activeTab === 'captura' && (
           <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
@@ -3469,7 +3747,9 @@ export default function App() {
                   CAPTURA DIARIA POR TIENDA · {activeMonthName} {config.year} ({daysCount} DÍAS)
                 </h2>
                 <p className="text-xs text-slate-200 mt-0.5">
-                  Diligencia aquí por tienda y por día tanto la operación actual como el Año Pasado (LY). Los totales de FQ, Q y Zona se calculan automáticamente.
+                  {capturaIsFQ
+                    ? 'Tienda FQ (Franquicia Quest): no cuenta con sensor de tráfico, puedes dejar Tráf. y Tráf. LY en 0.'
+                    : 'Tienda Q (Quest): registra venta, unidades, facturas, tráfico y Año Pasado (LY).'}
                 </p>
               </div>
 
@@ -3484,7 +3764,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* BARRA SELECTORA DE CANAL Y TIENDA ESPECÍFICA PARA CAPTURAR */}
             <div className="grid grid-cols-1 md:grid-cols-12 items-stretch bg-slate-50 border-t border-b border-slate-200">
               <div className="md:col-span-2 bg-[#0F172A] text-white px-4 py-2.5 flex items-center font-extrabold text-xs uppercase tracking-wider">
                 CANAL (FQ / Q):
@@ -3496,8 +3775,8 @@ export default function App() {
                   className="w-full bg-transparent text-slate-950 font-extrabold text-xs sm:text-sm text-center focus:outline-none cursor-pointer"
                 >
                   <option value="ALL">Todos (FQ + Q · {STORES_CATALOG.length} tiendas)</option>
-                  <option value="FQ">FQ · Franquicia Quest</option>
-                  <option value="Q">Q · Quest</option>
+                  <option value="FQ">FQ · Franquicia Quest (Sin sensor tráfico)</option>
+                  <option value="Q">Q · Quest (Con sensor tráfico)</option>
                 </select>
               </div>
 
@@ -3534,12 +3813,24 @@ export default function App() {
                     <SortTh label="% Cumpl." sortKey="complianceDay" sortCfg={capturaSort.sortCfg} onSort={capturaSort.toggleSort} />
                     <SortTh label="Unds" sortKey="units" sortCfg={capturaSort.sortCfg} onSort={capturaSort.toggleSort} className="bg-sky-50" />
                     <SortTh label="Fact." sortKey="tickets" sortCfg={capturaSort.sortCfg} onSort={capturaSort.toggleSort} className="bg-sky-50" />
-                    <SortTh label="Tráf." sortKey="traffic" sortCfg={capturaSort.sortCfg} onSort={capturaSort.toggleSort} className="bg-sky-50" />
+                    <SortTh
+                      label={capturaIsFQ ? 'Tráf. (0 FQ)' : 'Tráf.'}
+                      sortKey="traffic"
+                      sortCfg={capturaSort.sortCfg}
+                      onSort={capturaSort.toggleSort}
+                      className="bg-sky-50"
+                    />
                     <SortTh label="Venta LY ($)" sortKey="salesLY" sortCfg={capturaSort.sortCfg} onSort={capturaSort.toggleSort} className="bg-indigo-50" />
                     <SortTh label="Var. LY" sortKey="varYoY" sortCfg={capturaSort.sortCfg} onSort={capturaSort.toggleSort} />
                     <SortTh label="Unds LY" sortKey="unitsLY" sortCfg={capturaSort.sortCfg} onSort={capturaSort.toggleSort} className="bg-indigo-50" />
                     <SortTh label="Fact. LY" sortKey="ticketsLY" sortCfg={capturaSort.sortCfg} onSort={capturaSort.toggleSort} className="bg-indigo-50" />
-                    <SortTh label="Tráf. LY" sortKey="trafficLY" sortCfg={capturaSort.sortCfg} onSort={capturaSort.toggleSort} className="bg-indigo-50" />
+                    <SortTh
+                      label={capturaIsFQ ? 'Tráf. LY (0)' : 'Tráf. LY'}
+                      sortKey="trafficLY"
+                      sortCfg={capturaSort.sortCfg}
+                      onSort={capturaSort.toggleSort}
+                      className="bg-indigo-50"
+                    />
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200">
@@ -3640,11 +3931,14 @@ export default function App() {
                           onChange={(e) =>
                             handleStoreCellEdit(capturaStore, d.idx, 'traffic', e.target.value)
                           }
-                          className="w-16 text-right px-1.5 py-1 bg-sky-50/80 border border-sky-200 rounded font-bold text-slate-950"
+                          className={`w-16 text-right px-1.5 py-1 rounded font-bold text-slate-950 ${
+                            capturaIsFQ
+                              ? 'bg-slate-100 border border-slate-200 opacity-75'
+                              : 'bg-sky-50/80 border border-sky-200'
+                          }`}
                         />
                       </td>
 
-                      {/* AÑO PASADO (LY) POR TIENDA */}
                       <td className="py-1.5 px-1.5 bg-indigo-50/40">
                         <input
                           type="number"
@@ -3701,7 +3995,11 @@ export default function App() {
                           onChange={(e) =>
                             handleStoreCellEdit(capturaStore, d.idx, 'trafficLY', e.target.value)
                           }
-                          className="w-16 text-right px-1.5 py-1 bg-indigo-50/80 border border-indigo-200 rounded font-bold text-slate-950"
+                          className={`w-16 text-right px-1.5 py-1 rounded font-bold text-slate-950 ${
+                            capturaIsFQ
+                              ? 'bg-slate-100 border border-slate-200 opacity-75'
+                              : 'bg-indigo-50/80 border border-indigo-200'
+                          }`}
                         />
                       </td>
                     </tr>
@@ -3790,7 +4088,13 @@ export default function App() {
                           {s.salesLY > 0 ? fmtPct(s.varSalesYoY, 1, true) : '-'}
                         </td>
                         <td className="py-2.5 px-2 text-right text-slate-950">{fmtPct(s.share, 1)}</td>
-                        <td className="py-2.5 px-2 text-right text-slate-950">{fmtPct(s.conversion, 1)}</td>
+                        <td className="py-2.5 px-2 text-right text-slate-950">
+                          {s.hasSensor && s.conversion !== null ? (
+                            fmtPct(s.conversion, 1)
+                          ) : (
+                            <span className="text-[11px] font-semibold text-slate-500">N/A</span>
+                          )}
+                        </td>
                         <td className="py-2.5 px-2 text-right text-slate-950">{fmtDec(s.apf, 2)}</td>
                         <td className="py-2.5 px-2 text-right text-slate-950 whitespace-nowrap">
                           {fmtCOP(s.ppf)}
@@ -3808,7 +4112,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* DILIGENCIAMIENTO RÁPIDO CON AÑO PASADO POR TIENDA */}
             <form
               onSubmit={handleQuickSave}
               className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs space-y-3"
@@ -3919,7 +4222,9 @@ export default function App() {
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-950 mb-1">Tráfico</label>
+                  <label className="block text-[11px] font-bold text-slate-950 mb-1">
+                    Tráfico {(config.storeCanals?.[quickStore] || 'Q') === 'FQ' ? '(0 FQ)' : ''}
+                  </label>
                   <input
                     type="number"
                     min="0"
@@ -4129,7 +4434,9 @@ export default function App() {
                           />
                         </td>
                         <td className="py-1.5 px-2 text-right font-bold text-slate-950">{fmtPct(row.comp, 1)}</td>
-                        <td className="py-1.5 px-2 text-right text-slate-950">{fmtPct(row.conv, 1)}</td>
+                        <td className="py-1.5 px-2 text-right text-slate-950">
+                          {row.hasSensor && row.conv !== null ? fmtPct(row.conv, 1) : 'N/A'}
+                        </td>
                         <td className="py-1.5 px-2 text-right text-slate-950">{fmtDec(row.apf, 2)}</td>
                         <td className="py-1.5 px-2 text-right text-slate-950 whitespace-nowrap">
                           {fmtCOP(row.ppf)}
@@ -4163,7 +4470,7 @@ export default function App() {
                     {activeStoreTitleSuffix}
                   </h2>
                   <p className="text-xs text-slate-200 mt-0.5">
-                    Nota técnica: PPF = APF × PPA. Si el precio promedio por prenda (PPA) supera la meta, compensa parcialmente la caída de unidades por factura (APF).
+                    Nota: En tiendas FQ (sin sensor de tráfico) la venta perdida se calcula sobre APF y PPF. En tiendas Q se incluyen las 3 palancas (Conversión, APF y PPF).
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
@@ -4193,7 +4500,7 @@ export default function App() {
                 <div className="p-4 space-y-4 text-sm">
                   <div>
                     <label className="block text-xs font-bold text-slate-950 mb-1">
-                      Conversión deseada (%)
+                      Conversión deseada (% · Tiendas Q)
                     </label>
                     <input
                       type="number"
@@ -4271,7 +4578,9 @@ export default function App() {
                         <tr key={lev.key}>
                           <td className="py-3 px-4 font-bold text-slate-950">{lev.name} a la meta</td>
                           <td className="py-3 px-3 text-right text-slate-950">
-                            {lev.key === 'conv'
+                            {lev.notApplicable
+                              ? 'N/A (FQ)'
+                              : lev.key === 'conv'
                               ? fmtPct(lev.actual, 1)
                               : lev.key === 'apf'
                               ? fmtDec(lev.actual, 2)
@@ -4285,14 +4594,16 @@ export default function App() {
                               : fmtCOP(lev.target)}
                           </td>
                           <td className="py-3 px-3 text-right text-slate-950">
-                            {fmtCOP(lev.simulatedSales)}
+                            {lev.notApplicable ? '-' : fmtCOP(lev.simulatedSales)}
                           </td>
                           <td
-                            className={`py-3 px-4 text-right font-extrabold ${getSignedTextColor(
-                              lev.impact
-                            )}`}
+                            className={`py-3 px-4 text-right font-extrabold ${
+                              lev.notApplicable
+                                ? 'text-slate-600'
+                                : getSignedTextColor(lev.impact)
+                            }`}
                           >
-                            {fmtCOP(lev.impact)}
+                            {lev.notApplicable ? 'N/A (Sin sensor)' : fmtCOP(lev.impact)}
                           </td>
                         </tr>
                       ))}
@@ -4318,7 +4629,7 @@ export default function App() {
                         </td>
                       </tr>
                       <tr className="bg-[#0F172A] text-white font-extrabold">
-                        <td className="py-3 px-4">Los tres KPIs deseados a la vez (Neto)</td>
+                        <td className="py-3 px-4">Neto Palancas Activas a la Meta</td>
                         <td className="py-3 px-3 text-right">-</td>
                         <td className="py-3 px-3 text-right">-</td>
                         <td className="py-3 px-3 text-right">
@@ -4354,7 +4665,7 @@ export default function App() {
                       <SortTh label="Impacto Conv." sortKey="lostConv" sortCfg={dailyLostSort.sortCfg} onSort={dailyLostSort.toggleSort} />
                       <SortTh label="Impacto APF" sortKey="lostAPF" sortCfg={dailyLostSort.sortCfg} onSort={dailyLostSort.toggleSort} />
                       <SortTh label="Impacto PPF" sortKey="lostPPF" sortCfg={dailyLostSort.sortCfg} onSort={dailyLostSort.toggleSort} />
-                      <SortTh label="Neto 3 Palancas" sortKey="lostAllThree" sortCfg={dailyLostSort.sortCfg} onSort={dailyLostSort.toggleSort} />
+                      <SortTh label="Neto Palancas" sortKey="lostAllThree" sortCfg={dailyLostSort.sortCfg} onSort={dailyLostSort.toggleSort} />
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200">
@@ -4368,15 +4679,19 @@ export default function App() {
                         <td className="py-2 px-3 text-center font-bold text-slate-950">{d.dateStr}</td>
                         <td className="py-2 px-2 text-center text-slate-950">{d.dayName}</td>
                         <td className="py-2 px-3 text-right font-bold text-slate-950">{fmtCOP(d.sales)}</td>
-                        <td className="py-2 px-2 text-right text-slate-950">{fmtPct(d.conversion, 1)}</td>
+                        <td className="py-2 px-2 text-right text-slate-950">
+                          {analytics.hasTrafficScope ? fmtPct(d.conversion, 1) : 'N/A'}
+                        </td>
                         <td className="py-2 px-2 text-right text-slate-950">{fmtDec(d.apf, 2)}</td>
                         <td className="py-2 px-3 text-right text-slate-950">{fmtCOP(d.ppf)}</td>
                         <td
                           className={`py-2 px-3 text-right font-bold ${
-                            d.hasData ? getSignedTextColor(d.lostConv) : 'text-slate-950'
+                            d.hasData && analytics.hasTrafficScope
+                              ? getSignedTextColor(d.lostConv)
+                              : 'text-slate-950'
                           }`}
                         >
-                          {d.hasData ? fmtCOP(d.lostConv) : '-'}
+                          {d.hasData && analytics.hasTrafficScope ? fmtCOP(d.lostConv) : '-'}
                         </td>
                         <td
                           className={`py-2 px-3 text-right font-bold ${
