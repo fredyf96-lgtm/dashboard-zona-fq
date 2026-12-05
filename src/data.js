@@ -64,13 +64,15 @@ export function getEffectiveStores(config) {
   if (Array.isArray(config?.storesList) && config.storesList.length > 0) {
     return config.storesList.map((st) => {
       const id = String(st.id || '').trim();
-      const canal = config.storeCanals?.[id] || st.canal || (id.toUpperCase().startsWith('FQ') ? 'FQ' : 'Q');
+      const canal =
+        config.storeCanals?.[id] ||
+        st.canal ||
+        (id.toUpperCase().startsWith('FQ') ? 'FQ' : 'Q');
       const name = config.storeNames?.[id] || st.name || id;
       return { id, canal, name };
     });
   }
 
-  // Migración automática si el usuario tenía tiendas guardadas antes de esta actualización
   const seen = new Set();
   const result = [];
 
@@ -89,7 +91,9 @@ export function getEffectiveStores(config) {
         seen.add(id);
         result.push({
           id,
-          canal: config?.storeCanals?.[id] || (id.toUpperCase().startsWith('FQ') ? 'FQ' : 'Q'),
+          canal:
+            config?.storeCanals?.[id] ||
+            (id.toUpperCase().startsWith('FQ') ? 'FQ' : 'Q'),
           name: name || id,
         });
       }
@@ -151,14 +155,42 @@ export function getWeekDefinitions(daysCount = 30) {
   }));
 }
 
+// Sugerencias rápidas para el calendario manual
 export const EVENT_ORDER = [
   'Día Regular',
   'Fin de Semana',
-  'Quincena',
   'Festivo',
+  'Quincena',
   'Black Friday / Promo',
   'Cierre de Mes',
 ];
+
+// Días considerados base (sin activación comercial). Cualquier otro texto escrito manualmente cuenta como ACTIVACIÓN.
+export const BASE_NON_ACTIVATION_EVENTS = [
+  'Día Regular',
+  'Fin de Semana',
+  'Festivo',
+  'Sin Activación',
+];
+
+export function isActivationEvent(eventName) {
+  const clean = String(eventName || '').trim().toLowerCase();
+  if (!clean) return false;
+  return !BASE_NON_ACTIVATION_EVENTS.some(
+    (base) => base.toLowerCase() === clean
+  );
+}
+
+export function matchesEventFilter(dayMeta, activationFilter = 'ALL') {
+  if (!activationFilter || activationFilter === 'ALL') return true;
+  if (activationFilter === 'WITH_ACT') return Boolean(dayMeta?.hasActivation);
+  if (activationFilter === 'WITHOUT_ACT') return !dayMeta?.hasActivation;
+  if (activationFilter.startsWith('EVENT:')) {
+    const target = activationFilter.slice(6).trim().toLowerCase();
+    return String(dayMeta?.event || '').trim().toLowerCase() === target;
+  }
+  return true;
+}
 
 const DAY_NAMES_ES = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
 
@@ -180,8 +212,10 @@ export function getDayMetadata(day, year, monthNum, holidays = [], eventsMap = {
 
   const daysInM = getDaysInMonth(y, m);
   let defaultEvent = 'Día Regular';
-  if (eventsMap && eventsMap[day]) {
-    defaultEvent = eventsMap[day];
+  const manualRaw = eventsMap?.[day] ?? eventsMap?.[String(day)];
+
+  if (manualRaw !== undefined && String(manualRaw).trim() !== '') {
+    defaultEvent = String(manualRaw).trim();
   } else if (day >= daysInM - 1) {
     defaultEvent = 'Cierre de Mes';
   } else if (day === 14 || day === 15 || day === 29 || day === 30) {
@@ -195,6 +229,7 @@ export function getDayMetadata(day, year, monthNum, holidays = [], eventsMap = {
   const dd = String(day).padStart(2, '0');
   const mm = String(m).padStart(2, '0');
   const monthShort = getMonthShortLabel(m);
+  const hasActivation = isActivationEvent(defaultEvent);
 
   return {
     day,
@@ -205,10 +240,35 @@ export function getDayMetadata(day, year, monthNum, holidays = [], eventsMap = {
     week,
     quincena,
     event: defaultEvent,
+    hasActivation,
   };
 }
 
-export function createEmptyStoreRecords(year = 2026, monthNum = 11, storesList = STORES_CATALOG) {
+export function getMonthUniqueEvents(year, monthNum, holidays = [], eventsMap = {}) {
+  const daysCount = getDaysInMonth(year, monthNum);
+  const activationsSet = new Set();
+  const baseSet = new Set();
+
+  for (let d = 1; d <= daysCount; d++) {
+    const meta = getDayMetadata(d, year, monthNum, holidays, eventsMap);
+    if (meta.hasActivation) {
+      activationsSet.add(meta.event);
+    } else {
+      baseSet.add(meta.event);
+    }
+  }
+
+  return {
+    activations: Array.from(activationsSet),
+    baseEvents: Array.from(baseSet),
+  };
+}
+
+export function createEmptyStoreRecords(
+  year = 2026,
+  monthNum = 11,
+  storesList = STORES_CATALOG
+) {
   const daysCount = getDaysInMonth(year, monthNum);
   const stores = {};
   (storesList || STORES_CATALOG).forEach((st) => {
@@ -230,7 +290,12 @@ export function createEmptyStoreRecords(year = 2026, monthNum = 11, storesList =
   return { stores };
 }
 
-export function normalizeStoreRecords(rawRecords, year = 2026, monthNum = 11, storesList = STORES_CATALOG) {
+export function normalizeStoreRecords(
+  rawRecords,
+  year = 2026,
+  monthNum = 11,
+  storesList = STORES_CATALOG
+) {
   const daysCount = getDaysInMonth(year, monthNum);
   const base = createEmptyStoreRecords(year, monthNum, storesList);
   const rawStores = rawRecords?.stores || {};
@@ -241,8 +306,12 @@ export function normalizeStoreRecords(rawRecords, year = 2026, monthNum = 11, st
   ]);
 
   allStoreIds.forEach((storeId) => {
-    const incomingArr = Array.isArray(rawStores[storeId]) ? rawStores[storeId] : [];
-    const fallbackArr = base.stores[storeId] || createEmptyStoreRecords(year, monthNum, [{ id: storeId }]).stores[storeId];
+    const incomingArr = Array.isArray(rawStores[storeId])
+      ? rawStores[storeId]
+      : [];
+    const fallbackArr =
+      base.stores[storeId] ||
+      createEmptyStoreRecords(year, monthNum, [{ id: storeId }]).stores[storeId];
 
     base.stores[storeId] = Array.from({ length: daysCount }, (_, idx) => {
       const inc = incomingArr[idx] || {};
@@ -299,10 +368,18 @@ function parseExcelNumericCell(rawCell) {
   return Number.isFinite(num) ? Math.max(0, Math.round(num)) : 0;
 }
 
-export function parseBulkMatrixFromExcel(rawText, storesCatalog, storeNames, daysCount) {
+export function parseBulkMatrixFromExcel(
+  rawText,
+  storesCatalog,
+  storeNames,
+  daysCount
+) {
   const cleaned = String(rawText || '').trim();
   if (!cleaned) {
-    return { ok: false, error: 'Pega una tabla copiada desde Excel para continuar.' };
+    return {
+      ok: false,
+      error: 'Pega una tabla copiada desde Excel para continuar.',
+    };
   }
 
   const lines = cleaned
@@ -321,7 +398,9 @@ export function parseBulkMatrixFromExcel(rawText, storesCatalog, storeNames, day
   const lookupMap = new Map();
   storesCatalog.forEach((st) => {
     lookupMap.set(st.id.toLowerCase(), st.id);
-    const customName = (storeNames?.[st.id] || st.name || '').trim().toLowerCase();
+    const customName = (storeNames?.[st.id] || st.name || '')
+      .trim()
+      .toLowerCase();
     if (customName) lookupMap.set(customName, st.id);
   });
 
@@ -339,7 +418,11 @@ export function parseBulkMatrixFromExcel(rawText, storesCatalog, storeNames, day
 
     if (lookupMap.has(c0)) {
       storeId = lookupMap.get(c0);
-      startCol = row.length > daysCount + 1 && !Number.isFinite(Number(row[1].replace(/[$. ,]/g, ''))) ? 2 : 1;
+      startCol =
+        row.length > daysCount + 1 &&
+        !Number.isFinite(Number(row[1].replace(/[$. ,]/g, '')))
+          ? 2
+          : 1;
     } else if (lookupMap.has(c1)) {
       storeId = lookupMap.get(c1);
       startCol = 2;
