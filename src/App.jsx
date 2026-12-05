@@ -25,6 +25,7 @@ import {
   CloudOff,
   Plus,
   Trash2,
+  Zap,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -55,7 +56,10 @@ import {
   INITIAL_CONFIG,
   getWeekDefinitions,
   EVENT_ORDER,
+  isActivationEvent,
+  matchesEventFilter,
   getDayMetadata,
+  getMonthUniqueEvents,
   createEmptyStoreRecords,
   normalizeStoreRecords,
   parseBulkMatrixFromExcel,
@@ -284,6 +288,7 @@ export default function App() {
   const [cutoffDay, setCutoffDay] = useState(27);
   const [canalFilter, setCanalFilter] = useState('ALL'); // 'ALL' | 'FQ' | 'Q'
   const [storeFilter, setStoreFilter] = useState('ALL');
+  const [activationFilter, setActivationFilter] = useState('ALL'); // 'ALL' | 'WITH_ACT' | 'WITHOUT_ACT' | 'EVENT:...'
   const [capturaStore, setCapturaStore] = useState(
     () => activeCatalogStores[0]?.id || 'FQ043'
   );
@@ -305,12 +310,16 @@ export default function App() {
   const [quickTicketsLY, setQuickTicketsLY] = useState('');
   const [quickTrafficLY, setQuickTrafficLY] = useState('');
 
-  // Estados para Agregar / Modificar Tiendas en Parámetros
+  // Estados para Agregar / Modificar Tiendas y Activaciones Semanales en Parámetros
   const [newStoreCanal, setNewStoreCanal] = useState('Q');
   const [newStoreCode, setNewStoreCode] = useState('');
   const [newStoreName, setNewStoreName] = useState('');
   const [codeDrafts, setCodeDrafts] = useState({});
   const [hasUnsavedParams, setHasUnsavedParams] = useState(false);
+
+  const [weeklyEventText, setWeeklyEventText] = useState('');
+  const [weekStartDay, setWeekStartDay] = useState(1);
+  const [weekEndDay, setWeekEndDay] = useState(7);
 
   // Modal de Cargue Masivo desde Excel
   const [bulkModalOpen, setBulkModalOpen] = useState(false);
@@ -326,13 +335,10 @@ export default function App() {
   const effectiveCutoffDay = Math.min(Math.max(1, cutoffDay), daysCount);
 
   useEffect(() => {
-    if (cutoffDay > daysCount) {
-      setCutoffDay(daysCount);
-    }
-    if (quickDay > daysCount) {
-      setQuickDay(daysCount);
-    }
-  }, [daysCount, cutoffDay, quickDay]);
+    if (cutoffDay > daysCount) setCutoffDay(daysCount);
+    if (quickDay > daysCount) setQuickDay(daysCount);
+    if (weekEndDay > daysCount) setWeekEndDay(daysCount);
+  }, [daysCount, cutoffDay, quickDay, weekEndDay]);
 
   const visibleStores = useMemo(() => {
     return activeCatalogStores.filter((st) => {
@@ -340,6 +346,42 @@ export default function App() {
       return canalFilter === 'ALL' || stCanal === canalFilter;
     });
   }, [activeCatalogStores, canalFilter, config.storeCanals]);
+
+  // Eventos únicos detectados en el mes (alimentan los filtros de todas las hojas)
+  const monthUniqueEvents = useMemo(
+    () =>
+      getMonthUniqueEvents(
+        config.year,
+        config.monthNum,
+        config.holidays,
+        eventsMap
+      ),
+    [config.year, config.monthNum, config.holidays, eventsMap]
+  );
+
+  // Sugerencias combinadas (base + cualquier activación que hayas escrito en el mes)
+  const eventSuggestions = useMemo(() => {
+    const set = new Set([
+      ...EVENT_ORDER,
+      ...monthUniqueEvents.activations,
+      ...monthUniqueEvents.baseEvents,
+    ]);
+    return Array.from(set);
+  }, [monthUniqueEvents]);
+
+  // Si se eliminó un evento que estaba seleccionado en el filtro, volver a 'ALL'
+  useEffect(() => {
+    if (activationFilter.startsWith('EVENT:')) {
+      const target = activationFilter.slice(6).trim().toLowerCase();
+      const allNow = [
+        ...monthUniqueEvents.activations,
+        ...monthUniqueEvents.baseEvents,
+      ].map((x) => x.toLowerCase());
+      if (!allNow.includes(target)) {
+        setActivationFilter('ALL');
+      }
+    }
+  }, [activationFilter, monthUniqueEvents]);
 
   useEffect(() => {
     if (storeFilter !== 'ALL') {
@@ -396,6 +438,53 @@ export default function App() {
     } catch (e) {
       showToast('No se pudo copiar automáticamente.');
     }
+  };
+
+  // ============================================================================
+  // ACTIVACIONES SEMANALES MANUALES EN PARÁMETROS
+  // ============================================================================
+
+  const handleApplyWeeklyActivation = (e) => {
+    if (e) e.preventDefault();
+    const label = weeklyEventText.trim();
+    if (!label) {
+      showToast('Escribe el nombre de la activación de la semana antes de aplicar.');
+      return;
+    }
+    const start = Math.max(1, Math.min(daysCount, Number(weekStartDay) || 1));
+    const end = Math.max(start, Math.min(daysCount, Number(weekEndDay) || start));
+
+    setEventsMap((prev) => {
+      const next = { ...prev };
+      for (let d = start; d <= end; d++) {
+        next[d] = label;
+      }
+      return next;
+    });
+    setHasUnsavedParams(true);
+    showToast(
+      `Activación "${label}" aplicada del día ${start} al ${end} de ${activeMonthName}.`
+    );
+  };
+
+  const handleResetRangeToBase = () => {
+    const start = Math.max(1, Math.min(daysCount, Number(weekStartDay) || 1));
+    const end = Math.max(start, Math.min(daysCount, Number(weekEndDay) || start));
+
+    setEventsMap((prev) => {
+      const next = { ...prev };
+      for (let d = start; d <= end; d++) {
+        next[d] = 'Día Regular';
+      }
+      return next;
+    });
+    setHasUnsavedParams(true);
+    showToast(`Días ${start} al ${end} marcados como "Día Regular" (sin activación).`);
+  };
+
+  const handleSelectWeekShortcut = (weekObj) => {
+    setWeekStartDay(weekObj.start);
+    setWeekEndDay(weekObj.end);
   };
 
   // ============================================================================
@@ -610,7 +699,8 @@ export default function App() {
 
   const handleSaveAllParams = async () => {
     const cleanStoresList = activeCatalogStores.map((st) => {
-      const name = (config.storeNames?.[st.id] || st.name || st.id).trim() || st.id;
+      const name =
+        (config.storeNames?.[st.id] || st.name || st.id).trim() || st.id;
       const canal = config.storeCanals?.[st.id] || st.canal || 'Q';
       return { id: st.id, canal, name };
     });
@@ -653,11 +743,11 @@ export default function App() {
     const synced = await forceSyncNow();
     if (synced) {
       showToast(
-        `¡Guardado! ${cleanStoresList.length} tiendas y parámetros sincronizados en este equipo y en la nube.`
+        `¡Guardado! Tiendas (${cleanStoresList.length}) y calendario de activaciones sincronizados en la nube.`
       );
     } else {
       showToast(
-        `Guardado localmente (${cleanStoresList.length} tiendas). Revisa la conexión a Firebase para sincronizar entre dispositivos.`
+        `Guardado localmente. Revisa la conexión a Firebase para sincronizar entre dispositivos.`
       );
     }
   };
@@ -776,9 +866,17 @@ export default function App() {
                 };
               }
 
+              const meta = getDayMetadata(
+                dayNum,
+                config.year,
+                config.monthNum,
+                config.holidays,
+                eventsMap
+              );
+              const actBoost = meta.hasActivation ? 1.12 : 1.0;
               const baseBias = 0.91 + ((sIdx * 3) % 14) / 100;
               const dailyWave = (((dayNum * (sIdx + 3)) % 11) - 5) / 100;
-              const mult = Math.max(0.76, baseBias + dailyWave);
+              const mult = Math.max(0.76, (baseBias + dailyWave) * actBoost);
 
               const sales = Math.round(pptoDay * mult);
               const avgPrice = 96000 + ((sIdx * 2300) % 12000);
@@ -819,7 +917,7 @@ export default function App() {
     setConfirmModal({
       title: `Limpiar ventas de ${activeMonthName} ${config.year}`,
       message:
-        'Se dejarán en cero las ventas, unidades, facturas, tráfico y Año Pasado de este mes en la nube, conservando intactos los presupuestos diarios cargados.',
+        'Se dejarán en cero las ventas, unidades, facturas, tráfico y Año Pasado de este mes en la nube, conservando intactos los presupuestos diarios y el calendario de activaciones.',
       confirmText: 'Limpiar ventas del mes',
       type: 'danger',
       onConfirm: () => {
@@ -866,6 +964,7 @@ export default function App() {
       'Dia',
       'Semana',
       'Evento Comercial',
+      'Es Activacion',
       ...storeHeaders,
       'Total Ppto',
       'Total Venta',
@@ -906,6 +1005,7 @@ export default function App() {
           meta.dayName,
           meta.week,
           `"${meta.event}"`,
+          meta.hasActivation ? 'SI' : 'NO',
           ...storeCells,
           zonePpto,
           zoneSales,
@@ -994,6 +1094,15 @@ export default function App() {
     e.target.value = '';
   };
 
+  const getActivationFilterLabel = () => {
+    if (activationFilter === 'WITH_ACT') return 'Solo días CON Activación';
+    if (activationFilter === 'WITHOUT_ACT') return 'Solo días SIN Activación (Base)';
+    if (activationFilter.startsWith('EVENT:')) {
+      return `Evento: ${activationFilter.slice(6)}`;
+    }
+    return 'Todos los días';
+  };
+
   const handleCopyWhatsAppReport = async () => {
     const canalTitle = CANAL_LABELS[canalFilter] || canalFilter;
     const scopeTitle =
@@ -1016,21 +1125,44 @@ export default function App() {
       ? `• Por Conversión: *${fmtMillions(analytics.impactConv, 2, true)}*`
       : `• Por Conversión: *N/A (Sin sensor FQ)*`;
 
+    const comp = analytics.activationComparison;
     const lines = [
       `📊 *REPORTE EJECUTIVO · ${canalTitle}*`,
       `📅 *Mes:* ${activeMonthName} ${config.year} | *Corte:* ${cutoffDateStr}`,
+      `⚡ *Filtro Activación:* ${getActivationFilterLabel()}`,
       `👤 *Líder:* ${config.leader}`,
       `🏪 *Vista:* ${scopeTitle}`,
       ``,
       `💰 *1. CUMPLIMIENTO & PRESUPUESTO*`,
-      `• Ppto Mes: *${fmtMillions(analytics.monthPpto, 1)}*`,
+      `• Ppto Mes (filtro): *${fmtMillions(analytics.monthPpto, 1)}*`,
       `• Ppto Acumulado al corte: *${fmtMillions(analytics.cumPptoCutoff, 1)}*`,
       `• Venta Acumulada: *${fmtMillions(analytics.cumSalesCutoff, 1)}*`,
       `• % Cumplimiento Acum.: *${fmtPct(analytics.cumCompliance, 1)}*`,
       `• Deuda (−) / Colchón (+): *${fmtMillions(analytics.cumDebt, 1, true)}*`,
       `• Crec. vs Año Pasado: *${fmtPct(analytics.varSalesYoY, 1, true)}*`,
       ``,
-      `🎯 *2. KPIs COMERCIALES (REAL VS DESEADO)*`,
+      `⚡ *2. ACTIVACIONES VS SIN ACTIVACIONES (PROM. DIARIO AL CORTE)*`,
+      `• Con Activación (${comp.con.dias}d): *${fmtMillions(
+        comp.con.ventaDiaria,
+        2
+      )}/día* · Cumpl ${fmtPct(comp.con.compliance, 1)} | APF ${fmtDec(
+        comp.con.apf,
+        2
+      )} | PPF ${fmtCOP(comp.con.ppf)}`,
+      `• Sin Activación (${comp.sin.dias}d): *${fmtMillions(
+        comp.sin.ventaDiaria,
+        2
+      )}/día* · Cumpl ${fmtPct(comp.sin.compliance, 1)} | APF ${fmtDec(
+        comp.sin.apf,
+        2
+      )} | PPF ${fmtCOP(comp.sin.ppf)}`,
+      `• Impacto Venta Diaria: *${
+        comp.deltas.ventaDiariaPct !== null
+          ? fmtPct(comp.deltas.ventaDiariaPct, 1, true)
+          : 'N/A'
+      }*`,
+      ``,
+      `🎯 *3. KPIs COMERCIALES (REAL VS DESEADO)*`,
       convLine,
       `• APF (Art./Fact.): *${fmtDec(analytics.cumAPF, 2)}* (Meta: ${fmtDec(
         config.targetAPF,
@@ -1043,7 +1175,7 @@ export default function App() {
         analytics.cumUnitsCutoff > 0 ? fmtCOP(analytics.cumPPA) : '$0'
       }* (Meta: ${fmtCOP(analytics.ppaTarget)})`,
       ``,
-      `⚠️ *3. VENTA PERDIDA REAL (−) / A FAVOR (+)*`,
+      `⚠️ *4. VENTA PERDIDA REAL (−) / A FAVOR (+)*`,
       lostConvLine,
       `• Por APF: *${fmtMillions(analytics.impactAPF, 2, true)}*`,
       `• Por PPF: *${fmtMillions(analytics.impactPPF, 2, true)}*`,
@@ -1053,7 +1185,7 @@ export default function App() {
     if (storeFilter === 'ALL') {
       lines.push(
         ``,
-        `🏬 *4. DESGLOSE POR TIENDA AL CORTE (${visibleStores.length} TIENDAS)*`
+        `🏬 *5. DESGLOSE POR TIENDA AL CORTE (${visibleStores.length} TIENDAS)*`
       );
       analytics.storesList.forEach((st) => {
         lines.push(
@@ -1106,7 +1238,7 @@ export default function App() {
   };
 
   // ============================================================================
-  // MOTOR DE CÁLCULOS FINANCIEROS Y COMERCIALES (RESPETANDO FQ SIN SENSOR DE TRÁFICO)
+  // MOTOR DE CÁLCULOS FINANCIEROS, ACTIVACIONES Y COMPARATIVO CON VS SIN
   // ============================================================================
 
   const analytics = useMemo(() => {
@@ -1129,7 +1261,7 @@ export default function App() {
     let cumPpto = 0;
     let cumSales = 0;
 
-    const daily = Array.from({ length: daysCount }, (_, idx) => {
+    const dailyAll = Array.from({ length: daysCount }, (_, idx) => {
       const day = idx + 1;
       const meta = getDayMetadata(
         day,
@@ -1138,6 +1270,7 @@ export default function App() {
         config.holidays,
         eventsMap
       );
+      const matchesFilter = matchesEventFilter(meta, activationFilter);
 
       let ppto = 0;
       let sales = 0;
@@ -1190,8 +1323,10 @@ export default function App() {
         }
       });
 
-      cumPpto += ppto;
-      cumSales += sales;
+      if (matchesFilter) {
+        cumPpto += ppto;
+        cumSales += sales;
+      }
 
       const complianceDay = ppto > 0 ? (sales / ppto) * 100 : 0;
       const complianceCum = cumPpto > 0 ? (cumSales / cumPpto) * 100 : 0;
@@ -1227,6 +1362,7 @@ export default function App() {
 
       return {
         ...meta,
+        matchesFilter,
         ppto,
         sales,
         pptoM: Number((ppto / 1_000_000).toFixed(2)),
@@ -1262,8 +1398,69 @@ export default function App() {
       };
     });
 
-    const sliceToCutoff = daily.slice(0, effectiveCutoffDay);
-    const cutoffRow = daily[effectiveCutoffDay - 1] || daily[0];
+    const daily = dailyAll.filter((d) => d.matchesFilter);
+    const sliceToCutoffAll = dailyAll.slice(0, effectiveCutoffDay);
+    const sliceToCutoff = sliceToCutoffAll.filter((d) => d.matchesFilter);
+    const cutoffRow = dailyAll[effectiveCutoffDay - 1] || dailyAll[0];
+
+    // Comparativo permanente al corte: CON Activaciones vs. SIN Activaciones
+    const summarizeBucket = (bucketDays) => {
+      const dias = bucketDays.length;
+      const diasConVenta = bucketDays.filter((d) => d.sales > 0).length;
+      const divisor = diasConVenta > 0 ? diasConVenta : dias;
+      const ppto = bucketDays.reduce((a, d) => a + d.ppto, 0);
+      const sales = bucketDays.reduce((a, d) => a + d.sales, 0);
+      const units = bucketDays.reduce((a, d) => a + d.units, 0);
+      const tickets = bucketDays.reduce((a, d) => a + d.tickets, 0);
+      const sTickets = bucketDays.reduce((a, d) => a + d.sensorTickets, 0);
+      const sTraffic = bucketDays.reduce((a, d) => a + d.sensorTraffic, 0);
+      const ventaDiaria = divisor > 0 ? sales / divisor : 0;
+      const pptoDiario = dias > 0 ? ppto / dias : 0;
+      const compliance = ppto > 0 ? (sales / ppto) * 100 : 0;
+      const conversion = sTraffic > 0 ? (sTickets / sTraffic) * 100 : 0;
+      const apf = tickets > 0 ? units / tickets : 0;
+      const ppf = tickets > 0 ? sales / tickets : 0;
+      const ppa = units > 0 ? sales / units : 0;
+
+      return {
+        dias,
+        diasConVenta,
+        ppto,
+        sales,
+        ventaDiaria,
+        pptoDiario,
+        compliance,
+        conversion,
+        apf,
+        ppf,
+        ppa,
+        units,
+        tickets,
+        traffic: sTraffic,
+      };
+    };
+
+    const conStats = summarizeBucket(sliceToCutoffAll.filter((d) => d.hasActivation));
+    const sinStats = summarizeBucket(sliceToCutoffAll.filter((d) => !d.hasActivation));
+
+    const calcRelDelta = (a, b) => (b > 0 ? ((a - b) / b) * 100 : null);
+    const activationComparison = {
+      con: conStats,
+      sin: sinStats,
+      deltas: {
+        ventaDiariaPct: calcRelDelta(conStats.ventaDiaria, sinStats.ventaDiaria),
+        compliancePts:
+          conStats.dias > 0 && sinStats.dias > 0
+            ? conStats.compliance - sinStats.compliance
+            : null,
+        conversionPts:
+          hasTrafficScope && conStats.traffic > 0 && sinStats.traffic > 0
+            ? conStats.conversion - sinStats.conversion
+            : null,
+        apfPct: calcRelDelta(conStats.apf, sinStats.apf),
+        ppfPct: calcRelDelta(conStats.ppf, sinStats.ppf),
+      },
+    };
 
     const monthPpto = daily.reduce((acc, d) => acc + d.ppto, 0);
     const cumPptoCutoff = sliceToCutoff.reduce((acc, d) => acc + d.ppto, 0);
@@ -1302,8 +1499,8 @@ export default function App() {
     let lySensorTrafficCutoff = 0;
     sensorStores.forEach((st) => {
       const slice = (records.stores[st.id] || []).slice(0, effectiveCutoffDay);
-      slice.forEach((r) => {
-        if (r.trafficLY > 0) {
+      slice.forEach((r, idx) => {
+        if (dailyAll[idx]?.matchesFilter && r.trafficLY > 0) {
           lySensorTicketsCutoff += r.ticketsLY;
           lySensorTrafficCutoff += r.trafficLY;
         }
@@ -1465,12 +1662,18 @@ export default function App() {
       };
     });
 
-    const eventSummary = EVENT_ORDER.map((evName) => {
+    // Resumen dinámico por TODOS los eventos / activaciones manuales del mes
+    const dynamicEventNames = Array.from(
+      new Set(daily.map((d) => d.event).filter(Boolean))
+    );
+    const eventSummary = dynamicEventNames.map((evName) => {
       const daysInEv = daily.filter((d) => d.event === evName);
       const ppto = daysInEv.reduce((acc, d) => acc + d.ppto, 0);
       const sales = daysInEv.reduce((acc, d) => acc + d.sales, 0);
       return {
         event: evName,
+        isActivation: isActivationEvent(evName),
+        daysCount: daysInEv.length,
         ppto,
         sales,
         pptoM: Number((ppto / 1_000_000).toFixed(1)),
@@ -1512,14 +1715,23 @@ export default function App() {
 
     const totalScopeSalesCutoff = visibleStores.reduce((sum, st) => {
       const slice = (records.stores[st.id] || []).slice(0, effectiveCutoffDay);
-      return sum + slice.reduce((a, r) => a + r.sales, 0);
+      return (
+        sum +
+        slice.reduce(
+          (a, r, idx) => (dailyAll[idx]?.matchesFilter ? a + r.sales : a),
+          0
+        )
+      );
     }, 0);
 
     const storesList = visibleStores.map((st) => {
       const stCanal = config.storeCanals?.[st.id] || st.canal;
       const hasSensor = stCanal !== 'FQ';
       const rows = records.stores[st.id] || [];
-      const slice = rows.slice(0, effectiveCutoffDay);
+      const slice = rows
+        .slice(0, effectiveCutoffDay)
+        .filter((_, idx) => dailyAll[idx]?.matchesFilter);
+
       const operatedDays = slice.filter((r) => r.operated).length;
       const ppto = slice.reduce((acc, r) => acc + r.ppto, 0);
       const sales = slice.reduce((acc, r) => acc + r.sales, 0);
@@ -1611,8 +1823,10 @@ export default function App() {
     return {
       activeStores,
       hasTrafficScope,
+      dailyAll,
       daily,
       cutoffRow,
+      activationComparison,
       monthPpto,
       cumPptoCutoff,
       cumSalesCutoff,
@@ -1668,6 +1882,7 @@ export default function App() {
     eventsMap,
     effectiveCutoffDay,
     storeFilter,
+    activationFilter,
     visibleStores,
     activeCatalogStores,
     daysCount,
@@ -1719,8 +1934,8 @@ export default function App() {
         complianceDay,
         varYoY,
       };
-    });
-  }, [records.stores, capturaStore, daysCount, config, eventsMap]);
+    }).filter((row) => matchesEventFilter(row, activationFilter));
+  }, [records.stores, capturaStore, daysCount, config, eventsMap, activationFilter]);
 
   const storeDetailFlatRows = useMemo(() => {
     return visibleStores
@@ -1728,40 +1943,51 @@ export default function App() {
       .flatMap((st) => {
         const stCanal = config.storeCanals?.[st.id] || st.canal;
         const hasSensor = stCanal !== 'FQ';
-        return (records.stores[st.id] || []).map((r, idx) => {
-          const meta = getDayMetadata(
-            r.day,
-            config.year,
-            config.monthNum,
-            config.holidays,
-            eventsMap
-          );
-          const comp = r.ppto > 0 ? (r.sales / r.ppto) * 100 : 0;
-          const conv =
-            hasSensor && r.traffic > 0 ? (r.tickets / r.traffic) * 100 : null;
-          const apf = r.tickets > 0 ? r.units / r.tickets : 0;
-          const ppf = r.tickets > 0 ? r.sales / r.tickets : 0;
-          const ppa = r.units > 0 ? r.sales / r.units : 0;
-          const debt = r.sales - r.ppto;
-          return {
-            ...r,
-            idx,
-            storeId: st.id,
-            canal: stCanal,
-            hasSensor,
-            storeName: config.storeNames[st.id] || st.name,
-            dateStr: meta.dateStr,
-            dayName: meta.dayName,
-            comp,
-            conv,
-            apf,
-            ppf,
-            ppa,
-            debt,
-          };
-        });
+        return (records.stores[st.id] || [])
+          .map((r, idx) => {
+            const meta = getDayMetadata(
+              r.day,
+              config.year,
+              config.monthNum,
+              config.holidays,
+              eventsMap
+            );
+            const comp = r.ppto > 0 ? (r.sales / r.ppto) * 100 : 0;
+            const conv =
+              hasSensor && r.traffic > 0 ? (r.tickets / r.traffic) * 100 : null;
+            const apf = r.tickets > 0 ? r.units / r.tickets : 0;
+            const ppf = r.tickets > 0 ? r.sales / r.tickets : 0;
+            const ppa = r.units > 0 ? r.sales / r.units : 0;
+            const debt = r.sales - r.ppto;
+            return {
+              ...r,
+              idx,
+              storeId: st.id,
+              canal: stCanal,
+              hasSensor,
+              storeName: config.storeNames[st.id] || st.name,
+              dateStr: meta.dateStr,
+              dayName: meta.dayName,
+              event: meta.event,
+              hasActivation: meta.hasActivation,
+              comp,
+              conv,
+              apf,
+              ppf,
+              ppa,
+              debt,
+            };
+          })
+          .filter((row) => matchesEventFilter(row, activationFilter));
       });
-  }, [visibleStores, storeTabFilter, records.stores, config, eventsMap]);
+  }, [
+    visibleStores,
+    storeTabFilter,
+    records.stores,
+    config,
+    eventsMap,
+    activationFilter,
+  ]);
 
   const semaforoSort = useSortableRows(analytics.levers);
   const weeklySort = useSortableRows(analytics.weeklySummary);
@@ -1773,7 +1999,7 @@ export default function App() {
   const storeDetailSort = useSortableRows(storeDetailFlatRows);
   const leversDetailSort = useSortableRows(analytics.levers);
   const dailyLostSort = useSortableRows(analytics.daily, 'day', 'asc');
-  const paramsCalendarSort = useSortableRows(analytics.daily, 'day', 'asc');
+  const paramsCalendarSort = useSortableRows(analytics.dailyAll, 'day', 'asc');
 
   // ============================================================================
   // HANDLERS DE EDICIÓN
@@ -1844,7 +2070,7 @@ export default function App() {
   };
 
   // ============================================================================
-  // BARRA DE FILTROS REUTILIZABLE (CANAL FQ/Q + TIENDA)
+  // BARRA DE FILTROS REUTILIZABLE (CANAL FQ/Q + TIENDA + ACTIVACIONES)
   // ============================================================================
 
   const activeCanalTitle = CANAL_LABELS[canalFilter] || canalFilter;
@@ -1864,47 +2090,285 @@ export default function App() {
       : config.storeNames[storeFilter] || storeFilter;
 
   const renderScopeFilterBar = () => (
-    <div className="grid grid-cols-1 md:grid-cols-12 items-stretch bg-slate-50 border-t border-slate-200">
-      <div className="md:col-span-2 bg-[#0F172A] text-white px-4 py-2.5 flex items-center font-extrabold text-xs uppercase tracking-wider">
-        CANAL (FQ / Q):
-      </div>
-      <div className="md:col-span-3 bg-sky-50 px-3 py-1.5 flex items-center border-y md:border-y-0 md:border-x border-slate-200">
-        <select
-          value={canalFilter}
-          onChange={(e) => setCanalFilter(e.target.value)}
-          className="w-full bg-transparent text-slate-950 font-extrabold text-xs sm:text-sm text-center focus:outline-none cursor-pointer"
-        >
-          <option value="ALL">
-            Todos (FQ + Q · {activeCatalogStores.length} tiendas)
-          </option>
-          <option value="FQ">FQ · Franquicia Quest (Sin sensor tráfico)</option>
-          <option value="Q">Q · Quest (Con sensor tráfico)</option>
-        </select>
+    <div className="border-t border-slate-200 bg-slate-50">
+      <div className="grid grid-cols-1 md:grid-cols-12 items-stretch">
+        <div className="md:col-span-2 bg-[#0F172A] text-white px-4 py-2.5 flex items-center font-extrabold text-xs uppercase tracking-wider">
+          CANAL (FQ / Q):
+        </div>
+        <div className="md:col-span-3 bg-sky-50 px-3 py-1.5 flex items-center border-y md:border-y-0 md:border-x border-slate-200">
+          <select
+            value={canalFilter}
+            onChange={(e) => setCanalFilter(e.target.value)}
+            className="w-full bg-transparent text-slate-950 font-extrabold text-xs sm:text-sm text-center focus:outline-none cursor-pointer"
+          >
+            <option value="ALL">
+              Todos (FQ + Q · {activeCatalogStores.length} tiendas)
+            </option>
+            <option value="FQ">FQ · Franquicia Quest (Sin sensor tráfico)</option>
+            <option value="Q">Q · Quest (Con sensor tráfico)</option>
+          </select>
+        </div>
+
+        <div className="md:col-span-2 bg-[#1E293B] text-white px-4 py-2.5 flex items-center font-extrabold text-xs uppercase tracking-wider">
+          FILTRAR TIENDA:
+        </div>
+        <div className="md:col-span-5 bg-sky-50 px-3 py-1.5 flex items-center border-t md:border-t-0 md:border-l border-slate-200">
+          <select
+            value={storeFilter}
+            onChange={(e) => setStoreFilter(e.target.value)}
+            className="w-full bg-transparent text-slate-950 font-extrabold text-xs sm:text-sm text-center focus:outline-none cursor-pointer"
+          >
+            <option value="ALL">
+              Todas ({visibleStores.length} tiendas · {activeCanalTitle})
+            </option>
+            {visibleStores.map((st) => (
+              <option key={st.id} value={st.id}>
+                [{config.storeCanals?.[st.id] || st.canal}]{' '}
+                {config.storeNames[st.id] || st.name}
+              </option>
+            ))}
+          </select>
+        </div>
       </div>
 
-      <div className="md:col-span-2 bg-[#1E293B] text-white px-4 py-2.5 flex items-center font-extrabold text-xs uppercase tracking-wider">
-        FILTRAR TIENDA:
-      </div>
-      <div className="md:col-span-5 bg-sky-50 px-3 py-1.5 flex items-center border-t md:border-t-0 md:border-l border-slate-200">
-        <select
-          value={storeFilter}
-          onChange={(e) => setStoreFilter(e.target.value)}
-          className="w-full bg-transparent text-slate-950 font-extrabold text-xs sm:text-sm text-center focus:outline-none cursor-pointer"
-        >
-          <option value="ALL">
-            Todas ({visibleStores.length} tiendas · {activeCanalTitle})
-          </option>
-          {visibleStores.map((st) => (
-            <option key={st.id} value={st.id}>
-              [{config.storeCanals?.[st.id] || st.canal}]{' '}
-              {config.storeNames[st.id] || st.name}
+      {/* FILA 2: FILTRO DE ACTIVACIONES COMERCIALES (TOMA LO MANUAL DE PARÁMETROS) */}
+      <div className="grid grid-cols-1 md:grid-cols-12 items-stretch border-t border-slate-200">
+        <div className="md:col-span-2 bg-[#0D9488] text-white px-4 py-2.5 flex items-center gap-1.5 font-extrabold text-xs uppercase tracking-wider">
+          <Zap className="w-3.5 h-3.5 shrink-0" />
+          <span>ACTIVACIONES:</span>
+        </div>
+        <div className="md:col-span-7 bg-teal-50/70 px-3 py-1.5 flex items-center border-y md:border-y-0 md:border-x border-slate-200">
+          <select
+            value={activationFilter}
+            onChange={(e) => setActivationFilter(e.target.value)}
+            className="w-full bg-transparent text-slate-950 font-extrabold text-xs sm:text-sm text-center focus:outline-none cursor-pointer"
+          >
+            <option value="ALL">
+              Todos los días del mes ({analytics.dailyAll.length} días)
             </option>
-          ))}
-        </select>
+            <option value="WITH_ACT">
+              ⚡ Solo días CON Activación ({analytics.activationComparison.con.dias} días al corte)
+            </option>
+            <option value="WITHOUT_ACT">
+              📅 Solo días SIN Activación / Base ({analytics.activationComparison.sin.dias} días al corte)
+            </option>
+
+            {monthUniqueEvents.activations.length > 0 && (
+              <optgroup label="Activaciones Manuales del Mes">
+                {monthUniqueEvents.activations.map((ev) => (
+                  <option key={ev} value={`EVENT:${ev}`}>
+                    🏷️ {ev}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+
+            {monthUniqueEvents.baseEvents.length > 0 && (
+              <optgroup label="Días Base (Sin Activación)">
+                {monthUniqueEvents.baseEvents.map((ev) => (
+                  <option key={ev} value={`EVENT:${ev}`}>
+                    • {ev}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+          </select>
+        </div>
+
+        <div className="md:col-span-3 px-3 py-1.5 flex items-center justify-between gap-2 bg-white">
+          <span className="text-[11px] font-bold text-slate-700 truncate">
+            {activationFilter === 'ALL'
+              ? 'Sin filtro de evento'
+              : `Activo: ${getActivationFilterLabel()}`}
+          </span>
+          {activationFilter !== 'ALL' && (
+            <button
+              type="button"
+              onClick={() => setActivationFilter('ALL')}
+              className="px-2.5 py-1 rounded-md bg-teal-100 hover:bg-teal-200 text-teal-900 font-extrabold text-[11px] shrink-0 cursor-pointer"
+            >
+              Ver todos
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );
 
+  // TARJETA COMPARATIVA: CON ACTIVACIONES VS SIN ACTIVACIONES
+  const renderActivationComparisonCard = () => {
+    const { con, sin, deltas } = analytics.activationComparison;
+    return (
+      <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+        <div className="bg-slate-900 text-white px-4 py-2 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider">
+            <Zap className="w-3.5 h-3.5 text-teal-400" />
+            <span>
+              COMPARATIVO AL CORTE ({cutoffDateFormatted}): CON ACTIVACIONES VS. SIN ACTIVACIONES
+            </span>
+          </div>
+          <span className="text-[11px] text-slate-300 font-semibold">
+            Promedio diario · {activeScopeLabel}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-slate-200 text-xs">
+          {/* CON ACTIVACIONES */}
+          <div className="p-3.5 bg-teal-50/40 space-y-1.5">
+            <div className="flex items-center justify-between">
+              <span className="font-extrabold text-teal-900 uppercase">
+                CON ACTIVACIONES
+              </span>
+              <span className="px-2 py-0.5 rounded-full bg-teal-600 text-white font-extrabold text-[10px]">
+                {con.dias} días
+              </span>
+            </div>
+            <div className="text-lg font-black text-slate-950">
+              {fmtMillions(con.ventaDiaria, 2)}{' '}
+              <span className="text-[11px] font-semibold text-slate-600">/ día</span>
+            </div>
+            <div className="grid grid-cols-4 gap-1 pt-1 text-[11px]">
+              <div>
+                <span className="block text-slate-500">Cumpl.</span>
+                <strong className="text-slate-950">{fmtPct(con.compliance, 1)}</strong>
+              </div>
+              <div>
+                <span className="block text-slate-500">Conv.</span>
+                <strong className="text-slate-950">
+                  {analytics.hasTrafficScope ? fmtPct(con.conversion, 1) : 'N/A'}
+                </strong>
+              </div>
+              <div>
+                <span className="block text-slate-500">APF</span>
+                <strong className="text-slate-950">{fmtDec(con.apf, 2)}</strong>
+              </div>
+              <div>
+                <span className="block text-slate-500">PPF</span>
+                <strong className="text-slate-950">{fmtThousandsK(con.ppf)}</strong>
+              </div>
+            </div>
+          </div>
+
+          {/* SIN ACTIVACIONES */}
+          <div className="p-3.5 bg-slate-50/70 space-y-1.5">
+            <div className="flex items-center justify-between">
+              <span className="font-extrabold text-slate-800 uppercase">
+                SIN ACTIVACIONES (BASE)
+              </span>
+              <span className="px-2 py-0.5 rounded-full bg-slate-700 text-white font-extrabold text-[10px]">
+                {sin.dias} días
+              </span>
+            </div>
+            <div className="text-lg font-black text-slate-950">
+              {fmtMillions(sin.ventaDiaria, 2)}{' '}
+              <span className="text-[11px] font-semibold text-slate-600">/ día</span>
+            </div>
+            <div className="grid grid-cols-4 gap-1 pt-1 text-[11px]">
+              <div>
+                <span className="block text-slate-500">Cumpl.</span>
+                <strong className="text-slate-950">{fmtPct(sin.compliance, 1)}</strong>
+              </div>
+              <div>
+                <span className="block text-slate-500">Conv.</span>
+                <strong className="text-slate-950">
+                  {analytics.hasTrafficScope ? fmtPct(sin.conversion, 1) : 'N/A'}
+                </strong>
+              </div>
+              <div>
+                <span className="block text-slate-500">APF</span>
+                <strong className="text-slate-950">{fmtDec(sin.apf, 2)}</strong>
+              </div>
+              <div>
+                <span className="block text-slate-500">PPF</span>
+                <strong className="text-slate-950">{fmtThousandsK(sin.ppf)}</strong>
+              </div>
+            </div>
+          </div>
+
+          {/* IMPACTO / DELTA */}
+          <div className="p-3.5 bg-white space-y-1.5">
+            <div className="font-extrabold text-slate-950 uppercase">
+              IMPACTO ACTIVACIÓN VS. BASE
+            </div>
+            <div className="space-y-1 text-[11px]">
+              <div className="flex justify-between">
+                <span className="text-slate-600 font-semibold">Venta prom. diaria:</span>
+                <strong
+                  className={
+                    deltas.ventaDiariaPct !== null
+                      ? getSignedTextColor(deltas.ventaDiariaPct)
+                      : 'text-slate-950'
+                  }
+                >
+                  {deltas.ventaDiariaPct !== null
+                    ? fmtPct(deltas.ventaDiariaPct, 1, true)
+                    : 'N/A'}
+                </strong>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-600 font-semibold">Cumplimiento Ppto:</span>
+                <strong
+                  className={
+                    deltas.compliancePts !== null
+                      ? getSignedTextColor(deltas.compliancePts)
+                      : 'text-slate-950'
+                  }
+                >
+                  {deltas.compliancePts !== null
+                    ? `${deltas.compliancePts > 0 ? '+' : ''}${fmtDec(
+                        deltas.compliancePts,
+                        1
+                      )} pp`
+                    : 'N/A'}
+                </strong>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-600 font-semibold">Conversión (Q):</span>
+                <strong
+                  className={
+                    deltas.conversionPts !== null
+                      ? getSignedTextColor(deltas.conversionPts)
+                      : 'text-slate-950'
+                  }
+                >
+                  {deltas.conversionPts !== null
+                    ? `${deltas.conversionPts > 0 ? '+' : ''}${fmtDec(
+                        deltas.conversionPts,
+                        1
+                      )} pp`
+                    : 'N/A'}
+                </strong>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-600 font-semibold">APF / PPF:</span>
+                <strong className="text-slate-950">
+                  <span
+                    className={
+                      deltas.apfPct !== null
+                        ? getSignedTextColor(deltas.apfPct)
+                        : 'text-slate-950'
+                    }
+                  >
+                    {deltas.apfPct !== null ? fmtPct(deltas.apfPct, 1, true) : 'N/A'}
+                  </span>
+                  {' · '}
+                  <span
+                    className={
+                      deltas.ppfPct !== null
+                        ? getSignedTextColor(deltas.ppfPct)
+                        : 'text-slate-950'
+                    }
+                  >
+                    {deltas.ppfPct !== null ? fmtPct(deltas.ppfPct, 1, true) : 'N/A'}
+                  </span>
+                </strong>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  };
   // ============================================================================
   // RENDERIZADO PRINCIPAL
   // ============================================================================
@@ -2413,6 +2877,9 @@ export default function App() {
               {renderScopeFilterBar()}
             </div>
 
+            {/* COMPARATIVO DIRECTO: CON ACTIVACIONES VS SIN ACTIVACIONES */}
+            {renderActivationComparisonCard()}
+
             {/* BLOQUE 1 DE 6 KPI CARDS */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
               <div className="bg-white rounded-xl p-3.5 border border-slate-200 shadow-xs">
@@ -2440,7 +2907,7 @@ export default function App() {
                 <div className="text-xs text-slate-950 mt-1.5 font-medium">
                   Día de corte:{' '}
                   <span className="font-bold text-slate-950">
-                    {fmtMillions(analytics.cutoffRow.sales, 2)}
+                    {fmtMillions(analytics.cutoffRow?.sales || 0, 2)}
                   </span>
                 </div>
               </div>
@@ -2455,7 +2922,7 @@ export default function App() {
                 <div className="text-xs text-slate-950 mt-1.5 font-medium">
                   Del día:{' '}
                   <span className="font-bold text-slate-950">
-                    {fmtPct(analytics.cutoffRow.complianceDay, 1)}
+                    {fmtPct(analytics.cutoffRow?.complianceDay || 0, 1)}
                   </span>
                 </div>
               </div>
@@ -2472,11 +2939,11 @@ export default function App() {
                   {fmtMillions(analytics.cumDebt, 1, true)}
                 </div>
                 <div className="text-xs text-slate-950 mt-1.5 font-medium">
-                  {analytics.cutoffRow.debtDay < 0 ? 'Deuda del día: ' : 'Colchón del día: '}
+                  {(analytics.cutoffRow?.debtDay || 0) < 0 ? 'Deuda del día: ' : 'Colchón del día: '}
                   <span
-                    className={`font-bold ${getSignedTextColor(analytics.cutoffRow.debtDay)}`}
+                    className={`font-bold ${getSignedTextColor(analytics.cutoffRow?.debtDay || 0)}`}
                   >
-                    {fmtMillions(analytics.cutoffRow.debtDay, 1, true)}
+                    {fmtMillions(analytics.cutoffRow?.debtDay || 0, 1, true)}
                   </span>
                 </div>
               </div>
@@ -2676,11 +3143,16 @@ export default function App() {
                       />
                       <Tooltip
                         formatter={(val, name) => [fmtCOP(val), name]}
-                        labelFormatter={(d) =>
-                          `Día ${String(d).padStart(2, '0')}/${String(
-                            config.monthNum
-                          ).padStart(2, '0')}/${config.year}`
-                        }
+                        labelFormatter={(d) => {
+                          const m = getDayMetadata(
+                            Number(d),
+                            config.year,
+                            config.monthNum,
+                            config.holidays,
+                            eventsMap
+                          );
+                          return `Día ${m.dateStr} · ${m.event}`;
+                        }}
                         contentStyle={MODERN_TOOLTIP_STYLE}
                       />
                       <Legend wrapperStyle={{ fontSize: '12px', paddingTop: '10px', fontWeight: 700 }} />
@@ -2710,10 +3182,10 @@ export default function App() {
               </div>
             </div>
 
-            {/* CUMPLIMIENTO POR SEMANA Y POR EVENTO */}
+            {/* CUMPLIMIENTO POR SEMANA Y POR EVENTO / ACTIVACIÓN */}
             <div className="space-y-3">
               <div className="bg-slate-200/80 text-[#0F172A] px-4 py-2 rounded-lg font-extrabold text-xs sm:text-sm uppercase tracking-wider border border-slate-300">
-                CUMPLIMIENTO POR SEMANA Y POR EVENTO
+                CUMPLIMIENTO POR SEMANA Y POR ACTIVACIÓN / EVENTO
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -2791,7 +3263,7 @@ export default function App() {
 
                 <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
                   <h3 className="text-center text-base font-extrabold text-slate-950 mb-3">
-                    Ppto vs Venta por evento comercial ($M)
+                    Ppto vs Venta por activación / evento ($M)
                   </h3>
                   <div className="h-80 w-full">
                     <ResponsiveContainer width="100%" height="100%">
@@ -2806,8 +3278,8 @@ export default function App() {
                             <stop offset="100%" stopColor="#94A3B8" stopOpacity={0.8} />
                           </linearGradient>
                           <linearGradient id="gradEvSales" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="0%" stopColor="#4F46E5" stopOpacity={1} />
-                            <stop offset="100%" stopColor="#818CF8" stopOpacity={0.85} />
+                            <stop offset="0%" stopColor="#0D9488" stopOpacity={1} />
+                            <stop offset="100%" stopColor="#2DD4BF" stopOpacity={0.85} />
                           </linearGradient>
                         </defs>
                         <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
@@ -2856,7 +3328,7 @@ export default function App() {
                             position="top"
                             offset={6}
                             formatter={(v) => (v > 0 ? `$${v}M` : '')}
-                            style={{ fill: '#4F46E5', fontSize: 10.5, fontWeight: 800 }}
+                            style={{ fill: '#0D9488', fontSize: 10.5, fontWeight: 800 }}
                           />
                         </Bar>
                       </BarChart>
@@ -3756,7 +4228,6 @@ export default function App() {
             </div>
           </div>
         )}
-
         {/* ====================================================================
             PESTAÑA 2: RESUMEN ZONA
            ==================================================================== */}
@@ -3770,7 +4241,8 @@ export default function App() {
                     {activeStoreTitleSuffix}
                   </h2>
                   <p className="text-xs text-slate-200">
-                    Corte al {cutoffDateFormatted} · Vista: {activeScopeLabel}
+                    Corte al {cutoffDateFormatted} · Vista: {activeScopeLabel} ·{' '}
+                    {getActivationFilterLabel()}
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
@@ -3792,6 +4264,8 @@ export default function App() {
               {renderScopeFilterBar()}
             </div>
 
+            {renderActivationComparisonCard()}
+
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
               <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
                 <div className="bg-slate-200/80 text-[#0F172A] px-4 py-2.5 font-extrabold text-xs uppercase">
@@ -3800,7 +4274,7 @@ export default function App() {
                 <table className="w-full text-sm border-collapse">
                   <tbody className="divide-y divide-slate-200">
                     {[
-                      { label: 'Ppto del mes ($)', val: fmtCOP(analytics.monthPpto), cls: 'text-slate-950' },
+                      { label: 'Ppto del mes (filtro) ($)', val: fmtCOP(analytics.monthPpto), cls: 'text-slate-950' },
                       { label: 'Ppto acumulado al corte ($)', val: fmtCOP(analytics.cumPptoCutoff), cls: 'text-slate-950' },
                       { label: 'Venta acumulada al corte ($)', val: fmtCOP(analytics.cumSalesCutoff), cls: 'text-slate-950' },
                       { label: '% Cumplimiento acumulado', val: fmtPct(analytics.cumCompliance, 1), cls: 'text-slate-950' },
@@ -3809,8 +4283,8 @@ export default function App() {
                         val: fmtCOP(analytics.cumDebt),
                         cls: getSignedTextColor(analytics.cumDebt),
                       },
-                      { label: 'Ppto del día de corte ($)', val: fmtCOP(analytics.cutoffRow.ppto), cls: 'text-slate-950' },
-                      { label: 'Venta del día de corte ($)', val: fmtCOP(analytics.cutoffRow.sales), cls: 'text-slate-950' },
+                      { label: 'Ppto del día de corte ($)', val: fmtCOP(analytics.cutoffRow?.ppto || 0), cls: 'text-slate-950' },
+                      { label: 'Venta del día de corte ($)', val: fmtCOP(analytics.cutoffRow?.sales || 0), cls: 'text-slate-950' },
                       { label: 'Unidades acumuladas', val: fmtInt(analytics.cumUnitsCutoff), cls: 'text-slate-950' },
                       { label: 'Facturas acumuladas', val: fmtInt(analytics.cumTicketsCutoff), cls: 'text-slate-950' },
                       {
@@ -3974,14 +4448,15 @@ export default function App() {
 
               <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
                 <div className="bg-[#0F172A] text-white px-4 py-2.5 font-extrabold text-xs uppercase flex justify-between">
-                  <span>RESUMEN POR EVENTO COMERCIAL ({activeScopeLabel})</span>
+                  <span>RESUMEN POR ACTIVACIÓN / EVENTO ({activeScopeLabel})</span>
                   <span className="text-[11px] font-normal text-sky-300">Clic en columna para ordenar</span>
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-xs sm:text-sm border-collapse">
                     <thead>
                       <tr className="bg-slate-100 text-slate-950 font-bold border-b border-slate-200">
-                        <SortTh label="Evento Comercial" sortKey="event" sortCfg={eventSort.sortCfg} onSort={eventSort.toggleSort} align="left" />
+                        <SortTh label="Activación / Evento" sortKey="event" sortCfg={eventSort.sortCfg} onSort={eventSort.toggleSort} align="left" />
+                        <SortTh label="Días" sortKey="daysCount" sortCfg={eventSort.sortCfg} onSort={eventSort.toggleSort} align="center" />
                         <SortTh label="Ppto ($)" sortKey="ppto" sortCfg={eventSort.sortCfg} onSort={eventSort.toggleSort} />
                         <SortTh label="Venta ($)" sortKey="sales" sortCfg={eventSort.sortCfg} onSort={eventSort.toggleSort} />
                         <SortTh label="% Cumpl." sortKey="compliance" sortCfg={eventSort.sortCfg} onSort={eventSort.toggleSort} />
@@ -3990,7 +4465,17 @@ export default function App() {
                     <tbody className="divide-y divide-slate-200">
                       {eventSort.sortedRows.map((ev, i) => (
                         <tr key={i} className="hover:bg-slate-50">
-                          <td className="py-2 px-3 font-semibold text-slate-950">{ev.event}</td>
+                          <td className="py-2 px-3 font-semibold text-slate-950">
+                            <span className="inline-flex items-center gap-1.5">
+                              {ev.isActivation && (
+                                <span className="px-1.5 py-0.5 rounded bg-teal-100 text-teal-900 text-[10px] font-extrabold">
+                                  ACT
+                                </span>
+                              )}
+                              <span>{ev.event}</span>
+                            </span>
+                          </td>
+                          <td className="py-2 px-2 text-center text-slate-950">{ev.daysCount}</td>
                           <td className="py-2 px-3 text-right text-slate-950 whitespace-nowrap">{fmtCOP(ev.ppto)}</td>
                           <td className="py-2 px-3 text-right font-bold text-slate-950 whitespace-nowrap">{fmtCOP(ev.sales)}</td>
                           <td className="py-2 px-3 text-right font-bold text-slate-950 whitespace-nowrap">
@@ -4088,7 +4573,7 @@ export default function App() {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-12 items-stretch bg-slate-50 border-t border-b border-slate-200">
+            <div className="grid grid-cols-1 md:grid-cols-12 items-stretch bg-slate-50 border-t border-slate-200">
               <div className="md:col-span-2 bg-[#0F172A] text-white px-4 py-2.5 flex items-center font-extrabold text-xs uppercase tracking-wider">
                 CANAL (FQ / Q):
               </div>
@@ -4125,6 +4610,55 @@ export default function App() {
               </div>
             </div>
 
+            {/* FILTRO DE ACTIVACIONES EN CAPTURA */}
+            <div className="grid grid-cols-1 md:grid-cols-12 items-stretch border-y border-slate-200 bg-slate-50">
+              <div className="md:col-span-2 bg-[#0D9488] text-white px-4 py-2 flex items-center gap-1.5 font-extrabold text-xs uppercase tracking-wider">
+                <Zap className="w-3.5 h-3.5 shrink-0" />
+                <span>FILTRAR DÍAS:</span>
+              </div>
+              <div className="md:col-span-7 bg-teal-50/70 px-3 py-1.5 flex items-center border-y md:border-y-0 md:border-x border-slate-200">
+                <select
+                  value={activationFilter}
+                  onChange={(e) => setActivationFilter(e.target.value)}
+                  className="w-full bg-transparent text-slate-950 font-extrabold text-xs sm:text-sm text-center focus:outline-none cursor-pointer"
+                >
+                  <option value="ALL">Todos los días del mes ({daysCount} días)</option>
+                  <option value="WITH_ACT">⚡ Solo días CON Activación</option>
+                  <option value="WITHOUT_ACT">📅 Solo días SIN Activación (Base)</option>
+                  {monthUniqueEvents.activations.length > 0 && (
+                    <optgroup label="Activaciones Manuales del Mes">
+                      {monthUniqueEvents.activations.map((ev) => (
+                        <option key={ev} value={`EVENT:${ev}`}>
+                          🏷️ {ev}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {monthUniqueEvents.baseEvents.length > 0 && (
+                    <optgroup label="Días Base">
+                      {monthUniqueEvents.baseEvents.map((ev) => (
+                        <option key={ev} value={`EVENT:${ev}`}>
+                          • {ev}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                </select>
+              </div>
+              <div className="md:col-span-3 px-3 py-1.5 flex items-center justify-between bg-white text-[11px] font-bold text-slate-700">
+                <span>Mostrando {capturaSort.sortedRows.length} días</span>
+                {activationFilter !== 'ALL' && (
+                  <button
+                    type="button"
+                    onClick={() => setActivationFilter('ALL')}
+                    className="px-2 py-0.5 rounded bg-teal-100 hover:bg-teal-200 text-teal-900 font-extrabold cursor-pointer"
+                  >
+                    Ver todos
+                  </button>
+                )}
+              </div>
+            </div>
+
             <div className="overflow-x-auto max-h-[700px]">
               <table className="w-full text-xs border-collapse">
                 <thead className="sticky top-0 z-10 bg-slate-100 text-slate-950 font-extrabold uppercase border-b border-slate-300 shadow-xs">
@@ -4132,7 +4666,7 @@ export default function App() {
                     <SortTh label="Fecha" sortKey="day" sortCfg={capturaSort.sortCfg} onSort={capturaSort.toggleSort} align="center" />
                     <SortTh label="Día" sortKey="dayName" sortCfg={capturaSort.sortCfg} onSort={capturaSort.toggleSort} align="center" />
                     <SortTh label="Sem" sortKey="week" sortCfg={capturaSort.sortCfg} onSort={capturaSort.toggleSort} align="center" />
-                    <SortTh label="Evento" sortKey="event" sortCfg={capturaSort.sortCfg} onSort={capturaSort.toggleSort} align="left" className="min-w-[140px]" />
+                    <SortTh label="Activación / Evento" sortKey="event" sortCfg={capturaSort.sortCfg} onSort={capturaSort.toggleSort} align="left" className="min-w-[155px]" />
                     <SortTh label="¿Operó?" sortKey="operated" sortCfg={capturaSort.sortCfg} onSort={capturaSort.toggleSort} align="center" className="bg-sky-50" />
                     <SortTh label="Ppto Día ($)" sortKey="ppto" sortCfg={capturaSort.sortCfg} onSort={capturaSort.toggleSort} className="bg-sky-50" />
                     <SortTh label="Venta ($)" sortKey="sales" sortCfg={capturaSort.sortCfg} onSort={capturaSort.toggleSort} className="bg-sky-50" />
@@ -4172,7 +4706,16 @@ export default function App() {
                       </td>
                       <td className="py-1.5 px-2 text-center text-slate-950">{d.dayName}</td>
                       <td className="py-1.5 px-2 text-center text-slate-950">{d.week}</td>
-                      <td className="py-1.5 px-2 text-slate-950 whitespace-nowrap">{d.event}</td>
+                      <td className="py-1.5 px-2 text-slate-950 whitespace-nowrap">
+                        <span className="inline-flex items-center gap-1">
+                          {d.hasActivation && (
+                            <span className="px-1.5 py-0.5 rounded bg-teal-100 text-teal-900 text-[9px] font-extrabold">
+                              ACT
+                            </span>
+                          )}
+                          <span>{d.event}</span>
+                        </span>
+                      </td>
 
                       <td className="py-1.5 px-1.5 text-center bg-sky-50/40">
                         <select
@@ -4348,7 +4891,7 @@ export default function App() {
                   {cutoffDateFormatted})
                 </h2>
                 <span className="text-xs text-sky-300 font-semibold">
-                  Clic en cualquier columna para ordenar
+                  {getActivationFilterLabel()} · Clic en columna para ordenar
                 </span>
               </div>
 
@@ -4437,6 +4980,8 @@ export default function App() {
                 </table>
               </div>
             </div>
+
+            {renderActivationComparisonCard()}
 
             <form
               onSubmit={handleQuickSave}
@@ -4634,7 +5179,7 @@ export default function App() {
                         : 'bg-white text-slate-950 border border-slate-300'
                     }`}
                   >
-                    Todas ({visibleStores.length * daysCount})
+                    Todas
                   </button>
                   {visibleStores.map((st) => (
                     <button
@@ -4659,6 +5204,7 @@ export default function App() {
                       <SortTh label="Canal" sortKey="canal" sortCfg={storeDetailSort.sortCfg} onSort={storeDetailSort.toggleSort} align="center" />
                       <SortTh label="Tienda" sortKey="storeName" sortCfg={storeDetailSort.sortCfg} onSort={storeDetailSort.toggleSort} align="left" />
                       <SortTh label="Fecha" sortKey="day" sortCfg={storeDetailSort.sortCfg} onSort={storeDetailSort.toggleSort} align="center" />
+                      <SortTh label="Evento" sortKey="event" sortCfg={storeDetailSort.sortCfg} onSort={storeDetailSort.toggleSort} align="left" />
                       <SortTh label="Ppto ($)" sortKey="ppto" sortCfg={storeDetailSort.sortCfg} onSort={storeDetailSort.toggleSort} className="bg-sky-50" />
                       <SortTh label="Venta ($)" sortKey="sales" sortCfg={storeDetailSort.sortCfg} onSort={storeDetailSort.toggleSort} className="bg-sky-50" />
                       <SortTh label="Unds" sortKey="units" sortCfg={storeDetailSort.sortCfg} onSort={storeDetailSort.toggleSort} className="bg-sky-50" />
@@ -4688,6 +5234,16 @@ export default function App() {
                         </td>
                         <td className="py-1.5 px-2 text-center text-slate-950 whitespace-nowrap">
                           {row.dateStr}
+                        </td>
+                        <td className="py-1.5 px-2 text-slate-950 whitespace-nowrap">
+                          <span className="inline-flex items-center gap-1">
+                            {row.hasActivation && (
+                              <span className="px-1 py-0.5 rounded bg-teal-100 text-teal-900 text-[9px] font-extrabold">
+                                ACT
+                              </span>
+                            )}
+                            <span>{row.event}</span>
+                          </span>
                         </td>
                         <td className="py-1.5 px-1.5 text-right bg-sky-50/40">
                           <input
@@ -4817,6 +5373,8 @@ export default function App() {
 
               {renderScopeFilterBar()}
             </div>
+
+            {renderActivationComparisonCard()}
 
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
               <div className="lg:col-span-4 bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
@@ -4974,7 +5532,7 @@ export default function App() {
             <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
               <div className="bg-[#0F172A] text-white px-4 py-2.5 font-extrabold text-xs uppercase flex justify-between">
                 <span>
-                  DETALLE DIARIO DE VENTA PERDIDA REAL ({daysCount} DÍAS · {activeScopeLabel})
+                  DETALLE DIARIO DE VENTA PERDIDA REAL ({dailyLostSort.sortedRows.length} DÍAS · {activeScopeLabel})
                 </span>
                 <span className="text-[11px] font-normal text-sky-300">Clic en columna para ordenar</span>
               </div>
@@ -4984,6 +5542,7 @@ export default function App() {
                     <tr>
                       <SortTh label="Fecha" sortKey="day" sortCfg={dailyLostSort.sortCfg} onSort={dailyLostSort.toggleSort} align="center" />
                       <SortTh label="Día" sortKey="dayName" sortCfg={dailyLostSort.sortCfg} onSort={dailyLostSort.toggleSort} align="center" />
+                      <SortTh label="Evento" sortKey="event" sortCfg={dailyLostSort.sortCfg} onSort={dailyLostSort.toggleSort} align="left" />
                       <SortTh label="Venta ($)" sortKey="sales" sortCfg={dailyLostSort.sortCfg} onSort={dailyLostSort.toggleSort} />
                       <SortTh label="Conv. %" sortKey="conversion" sortCfg={dailyLostSort.sortCfg} onSort={dailyLostSort.toggleSort} />
                       <SortTh label="APF" sortKey="apf" sortCfg={dailyLostSort.sortCfg} onSort={dailyLostSort.toggleSort} />
@@ -5004,6 +5563,14 @@ export default function App() {
                       >
                         <td className="py-2 px-3 text-center font-bold text-slate-950">{d.dateStr}</td>
                         <td className="py-2 px-2 text-center text-slate-950">{d.dayName}</td>
+                        <td className="py-2 px-2 text-slate-950 whitespace-nowrap">
+                          {d.hasActivation && (
+                            <span className="mr-1 px-1 py-0.5 rounded bg-teal-100 text-teal-900 text-[9px] font-extrabold">
+                              ACT
+                            </span>
+                          )}
+                          {d.event}
+                        </td>
                         <td className="py-2 px-3 text-right font-bold text-slate-950">{fmtCOP(d.sales)}</td>
                         <td className="py-2 px-2 text-right text-slate-950">
                           {analytics.hasTrafficScope ? fmtPct(d.conversion, 1) : 'N/A'}
@@ -5050,17 +5617,17 @@ export default function App() {
         )}
 
         {/* ====================================================================
-            PESTAÑA 6: PARÁMETROS (AGREGAR, MODIFICAR, QUITAR Y GUARDAR TIENDAS)
+            PESTAÑA 6: PARÁMETROS (TIENDAS + ACTIVACIONES MANUALES SEMANALES)
            ==================================================================== */}
         {activeTab === 'parametros' && (
           <div className="space-y-6">
             <div className="bg-[#0F172A] text-white px-5 py-4 rounded-xl shadow-xs flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="text-base sm:text-lg font-extrabold uppercase">
-                  PARÁMETROS GENERALES · ZONA, TIENDAS (FQ Y Q) Y EVENTOS COMERCIALES
+                  PARÁMETROS GENERALES · TIENDAS (FQ Y Q) Y ACTIVACIONES MANUALES
                 </h2>
                 <p className="text-xs text-slate-300 mt-0.5">
-                  Agrega, modifica o quita tiendas de la zona y pulsa "Guardar cambios" para mantenerlas guardadas.
+                  Administra tus tiendas y escribe manualmente las activaciones de cada semana; pulsa "Guardar cambios" para sincronizar en Firebase.
                 </p>
               </div>
 
@@ -5083,6 +5650,7 @@ export default function App() {
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              {/* COLUMNA IZQUIERDA: ZONA Y GESTIÓN DE TIENDAS */}
               <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-5 space-y-5">
                 <div className="flex items-center justify-between border-b border-slate-200 pb-2">
                   <h3 className="text-sm font-extrabold uppercase text-[#0F172A]">
@@ -5095,7 +5663,6 @@ export default function App() {
                   )}
                 </div>
 
-                {/* DATOS GENERALES DE ZONA */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
                   <div>
                     <label className="block text-xs font-bold text-slate-950 mb-1">Código Zona</label>
@@ -5297,38 +5864,168 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
-                <div className="bg-slate-200/80 text-[#0F172A] px-4 py-2.5 font-extrabold text-xs uppercase">
-                  CALENDARIO DE EVENTOS COMERCIALES ({activeMonthName} {config.year})
+              {/* COLUMNA DERECHA: CALENDARIO MANUAL DE ACTIVACIONES SEMANALES */}
+              <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden flex flex-col">
+                <div className="bg-slate-200/80 text-[#0F172A] px-4 py-2.5 font-extrabold text-xs uppercase flex items-center justify-between">
+                  <span>
+                    CALENDARIO MANUAL DE ACTIVACIONES ({activeMonthName} {config.year})
+                  </span>
+                  <span className="text-[11px] font-bold text-teal-800">
+                    {monthUniqueEvents.activations.length} activación(es) activa(s)
+                  </span>
                 </div>
-                <div className="overflow-y-auto max-h-[680px]">
+
+                {/* ASIGNACIÓN RÁPIDA POR SEMANA O RANGO DE DÍAS */}
+                <form
+                  onSubmit={handleApplyWeeklyActivation}
+                  className="p-3.5 bg-teal-50/50 border-b border-slate-200 space-y-2.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <span className="text-[11px] font-extrabold uppercase text-teal-900 flex items-center gap-1">
+                      <Zap className="w-3.5 h-3.5" />
+                      <span>Aplicar activación a una semana o rango</span>
+                    </span>
+                    <div className="flex flex-wrap gap-1">
+                      {getWeekDefinitions(daysCount).map((w) => (
+                        <button
+                          key={w.week}
+                          type="button"
+                          onClick={() => handleSelectWeekShortcut(w)}
+                          className={`px-2 py-0.5 rounded text-[10px] font-extrabold border cursor-pointer ${
+                            Number(weekStartDay) === w.start && Number(weekEndDay) === w.end
+                              ? 'bg-teal-600 text-white border-teal-600'
+                              : 'bg-white text-slate-800 border-slate-300 hover:bg-teal-50'
+                          }`}
+                        >
+                          S{w.week} ({w.start}-{w.end})
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-12 gap-2 items-end">
+                    <div className="col-span-12 sm:col-span-6">
+                      <label className="block text-[10px] font-bold text-slate-800 mb-0.5">
+                        Nombre de la activación de la semana
+                      </label>
+                      <input
+                        type="text"
+                        list="eventos-comerciales-sugeridos"
+                        value={weeklyEventText}
+                        onChange={(e) => setWeeklyEventText(e.target.value)}
+                        placeholder="Ej: 2x1 Jeans, Black Days, Bono El Corral..."
+                        className="w-full px-2.5 py-1.5 bg-white border border-teal-300 rounded-lg text-xs font-bold text-slate-950 focus:outline-none focus:ring-2 focus:ring-teal-500"
+                      />
+                    </div>
+                    <div className="col-span-4 sm:col-span-2">
+                      <label className="block text-[10px] font-bold text-slate-800 mb-0.5">
+                        Desde día
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={daysCount}
+                        value={weekStartDay}
+                        onChange={(e) => setWeekStartDay(Number(e.target.value))}
+                        className="w-full px-2 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-bold text-center text-slate-950"
+                      />
+                    </div>
+                    <div className="col-span-4 sm:col-span-2">
+                      <label className="block text-[10px] font-bold text-slate-800 mb-0.5">
+                        Hasta día
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={daysCount}
+                        value={weekEndDay}
+                        onChange={(e) => setWeekEndDay(Number(e.target.value))}
+                        className="w-full px-2 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-bold text-center text-slate-950"
+                      />
+                    </div>
+                    <div className="col-span-4 sm:col-span-2 flex gap-1">
+                      <button
+                        type="submit"
+                        className="w-full py-1.5 px-2 rounded-lg bg-[#0D9488] hover:bg-teal-700 text-white font-extrabold text-xs cursor-pointer"
+                      >
+                        Aplicar
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px] text-slate-600">
+                    <span>
+                      Todo texto distinto a <strong>Día Regular / Fin de Semana / Festivo</strong> se mide automáticamente como <strong>Activación</strong>.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleResetRangeToBase}
+                      className="text-slate-700 hover:text-rose-700 font-bold underline cursor-pointer"
+                    >
+                      Quitar activación del rango
+                    </button>
+                  </div>
+                </form>
+
+                {/* SUGERENCIAS REUTILIZABLES PARA CADA DÍA */}
+                <datalist id="eventos-comerciales-sugeridos">
+                  {eventSuggestions.map((ev) => (
+                    <option key={ev} value={ev} />
+                  ))}
+                </datalist>
+
+                <div className="overflow-y-auto max-h-[560px]">
                   <table className="w-full text-xs border-collapse">
-                    <thead className="sticky top-0 bg-slate-100 font-bold text-slate-950 border-b border-slate-200">
+                    <thead className="sticky top-0 bg-slate-100 font-bold text-slate-950 border-b border-slate-200 z-10">
                       <tr>
                         <SortTh label="Día" sortKey="day" sortCfg={paramsCalendarSort.sortCfg} onSort={paramsCalendarSort.toggleSort} align="center" />
                         <SortTh label="Tipo" sortKey="dayType" sortCfg={paramsCalendarSort.sortCfg} onSort={paramsCalendarSort.toggleSort} align="center" />
-                        <SortTh label="Evento Comercial Asignado" sortKey="event" sortCfg={paramsCalendarSort.sortCfg} onSort={paramsCalendarSort.toggleSort} align="left" />
+                        <SortTh label="Activación / Evento (Manual)" sortKey="event" sortCfg={paramsCalendarSort.sortCfg} onSort={paramsCalendarSort.toggleSort} align="left" />
+                        <th className="py-2 px-2 text-center">Clasif.</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200">
                       {paramsCalendarSort.sortedRows.map((d) => (
-                        <tr key={d.day}>
-                          <td className="py-1.5 px-3 text-center font-bold text-slate-950">{d.shortLabel}</td>
-                          <td className="py-1.5 px-3 text-center text-slate-950">{d.dayType}</td>
-                          <td className="py-1.5 px-3">
-                            <select
-                              value={d.event}
-                              onChange={(e) =>
-                                setEventsMap({ ...eventsMap, [d.day]: e.target.value })
+                        <tr
+                          key={d.day}
+                          className={d.hasActivation ? 'bg-teal-50/35' : 'bg-white'}
+                        >
+                          <td className="py-1.5 px-2 text-center font-bold text-slate-950 whitespace-nowrap">
+                            {d.shortLabel}
+                          </td>
+                          <td className="py-1.5 px-2 text-center text-slate-950 whitespace-nowrap">
+                            {d.dayType}
+                          </td>
+                          <td className="py-1.5 px-2">
+                            <input
+                              type="text"
+                              list="eventos-comerciales-sugeridos"
+                              value={
+                                eventsMap[d.day] !== undefined
+                                  ? eventsMap[d.day]
+                                  : d.event
                               }
-                              className="w-full px-2 py-1 bg-sky-50/60 border border-sky-200 rounded font-medium text-slate-950"
-                            >
-                              {EVENT_ORDER.map((ev) => (
-                                <option key={ev} value={ev}>
-                                  {ev}
-                                </option>
-                              ))}
-                            </select>
+                              onChange={(e) => {
+                                setEventsMap({
+                                  ...eventsMap,
+                                  [d.day]: e.target.value,
+                                });
+                                setHasUnsavedParams(true);
+                              }}
+                              placeholder="Escribe la activación o deja base..."
+                              className="w-full px-2.5 py-1 bg-white border border-sky-200 focus:border-teal-600 focus:ring-1 focus:ring-teal-600 rounded font-semibold text-slate-950 focus:outline-none"
+                            />
+                          </td>
+                          <td className="py-1.5 px-2 text-center whitespace-nowrap">
+                            {d.hasActivation ? (
+                              <span className="inline-block px-2 py-0.5 rounded-full bg-teal-600 text-white text-[10px] font-extrabold">
+                                Activación
+                              </span>
+                            ) : (
+                              <span className="inline-block px-2 py-0.5 rounded-full bg-slate-200 text-slate-700 text-[10px] font-bold">
+                                Base
+                              </span>
+                            )}
                           </td>
                         </tr>
                       ))}
