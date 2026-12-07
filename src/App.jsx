@@ -121,7 +121,8 @@ function getSignedDomain(values, minPad = 15) {
   const maxVal = Math.max(0, ...nums);
   const span = Math.max(maxVal - minVal, minPad);
   const left = minVal < 0 ? Math.floor(minVal - span * 0.42) : 0;
-  const right = maxVal > 0 ? Math.ceil(maxVal + span * 0.38) : Math.ceil(minPad * 0.5);
+  const right =
+    maxVal > 0 ? Math.ceil(maxVal + span * 0.38) : Math.ceil(minPad * 0.5);
   return [left, right];
 }
 
@@ -349,6 +350,7 @@ export default function App() {
   );
 
   const [activeTab, setActiveTab] = useState('dashboard');
+  const [startDay, setStartDay] = useState(1);
   const [cutoffDay, setCutoffDay] = useState(27);
   const [canalFilter, setCanalFilter] = useState('ALL');
   const [storeFilter, setStoreFilter] = useState('ALL');
@@ -390,6 +392,10 @@ export default function App() {
   const [bulkModalOpen, setBulkModalOpen] = useState(false);
   const [bulkField, setBulkField] = useState('ppto');
   const [bulkRawText, setBulkRawText] = useState('');
+  const [bulkMode, setBulkMode] = useState('daily_report'); // 'daily_report' | 'matrix'
+  const [bulkTargetDay, setBulkTargetDay] = useState(1);
+  const [bulkDailyIncludeLY, setBulkDailyIncludeLY] = useState(true);
+  const [bulkDailyIncludePpto, setBulkDailyIncludePpto] = useState(false);
 
   const [whatsappModalOpen, setWhatsappModalOpen] = useState(false);
   const [sentWhatsAppIds, setSentWhatsAppIds] = useState({});
@@ -402,12 +408,33 @@ export default function App() {
   const fileInputRef = useRef(null);
 
   const effectiveCutoffDay = Math.min(Math.max(1, cutoffDay), daysCount);
+  const effectiveStartDay = Math.min(Math.max(1, startDay), effectiveCutoffDay);
+
+  const handleStartDayChange = (val) => {
+    const next = Math.min(Math.max(1, Number(val) || 1), daysCount);
+    setStartDay(next);
+    if (next > cutoffDay) setCutoffDay(next);
+  };
+
+  const handleCutoffDayChange = (val) => {
+    const next = Math.min(Math.max(1, Number(val) || 1), daysCount);
+    setCutoffDay(next);
+    if (next < startDay) setStartDay(next);
+  };
 
   useEffect(() => {
     if (cutoffDay > daysCount) setCutoffDay(daysCount);
+    if (startDay > daysCount) setStartDay(1);
+    if (startDay > cutoffDay) setStartDay(cutoffDay);
     if (quickDay > daysCount) setQuickDay(daysCount);
     if (weekEndDay > daysCount) setWeekEndDay(daysCount);
-  }, [daysCount, cutoffDay, quickDay, weekEndDay]);
+  }, [daysCount, startDay, cutoffDay, quickDay, weekEndDay]);
+
+  useEffect(() => {
+    if (bulkModalOpen) {
+      setBulkTargetDay(effectiveCutoffDay);
+    }
+  }, [bulkModalOpen, effectiveCutoffDay]);
 
   const visibleStores = useMemo(() => {
     return activeCatalogStores.filter((st) => {
@@ -851,19 +878,8 @@ export default function App() {
   };
 
   // ============================================================================
-  // CARGUE MASIVO DESDE EXCEL
+  // CARGUE MASIVO DESDE EXCEL (INFORME DIARIO 2026 + MATRIZ MENSUAL)
   // ============================================================================
-
-  const [bulkMode, setBulkMode] = useState('daily_report'); // 'daily_report' | 'matrix'
-  const [bulkTargetDay, setBulkTargetDay] = useState(1);
-  const [bulkDailyIncludeLY, setBulkDailyIncludeLY] = useState(true);
-  const [bulkDailyIncludePpto, setBulkDailyIncludePpto] = useState(false);
-
-  useEffect(() => {
-    if (bulkModalOpen) {
-      setBulkTargetDay(effectiveCutoffDay);
-    }
-  }, [bulkModalOpen, effectiveCutoffDay]);
 
   const bulkPreview = useMemo(() => {
     if (!bulkModalOpen || bulkMode !== 'matrix') return null;
@@ -1007,6 +1023,8 @@ export default function App() {
     setBulkModalOpen(false);
     setBulkRawText('');
   };
+
+  // ============================================================================
   // ACCIONES: SIMULAR, LIMPIAR, EXPORTAR E IMPORTAR
   // ============================================================================
 
@@ -1290,9 +1308,8 @@ export default function App() {
     }
     return 'Todos los días';
   };
-
   // ============================================================================
-  // MOTOR DE CÁLCULOS FINANCIEROS, ACTIVACIONES Y MÉTRICAS POR TIENDA
+  // MOTOR DE CÁLCULOS FINANCIEROS, ACTIVACIONES Y RANGO DESDE — HASTA
   // ============================================================================
 
   const analytics = useMemo(() => {
@@ -1300,7 +1317,7 @@ export default function App() {
     const apfTarget = Number(config.targetAPF) || 2.0;
     const ppfTarget = Number(config.targetPPF) || 200000;
     const ppaTarget = apfTarget > 0 ? ppfTarget / apfTarget : 100000;
-    const weekDefs = getWeekDefinitions(daysCount);
+    const weekDefs = getWeekDefinitions(config.year, config.monthNum);
 
     const activeStores =
       storeFilter !== 'ALL'
@@ -1377,7 +1394,7 @@ export default function App() {
         }
       });
 
-      if (matchesFilter) {
+      if (matchesFilter && day >= effectiveStartDay && day <= effectiveCutoffDay) {
         cumPpto += ppto;
         cumSales += sales;
       }
@@ -1452,9 +1469,13 @@ export default function App() {
       };
     });
 
-    const daily = dailyAll.filter((d) => d.matchesFilter);
-    const sliceToCutoffAll = dailyAll.slice(0, effectiveCutoffDay);
+    // Todos los cálculos visuales y resúmenes respetan el rango Desde — Hasta
+    const sliceToCutoffAll = dailyAll.slice(
+      effectiveStartDay - 1,
+      effectiveCutoffDay
+    );
     const sliceToCutoff = sliceToCutoffAll.filter((d) => d.matchesFilter);
+    const daily = sliceToCutoff;
     const cutoffRow = dailyAll[effectiveCutoffDay - 1] || dailyAll[0];
 
     const summarizeBucket = (bucketDays) => {
@@ -1509,7 +1530,9 @@ export default function App() {
       },
     };
 
-    const monthPpto = daily.reduce((acc, d) => acc + d.ppto, 0);
+    const monthPpto = dailyAll
+      .filter((d) => d.matchesFilter)
+      .reduce((acc, d) => acc + d.ppto, 0);
     const cumPptoCutoff = sliceToCutoff.reduce((acc, d) => acc + d.ppto, 0);
     const cumSalesCutoff = sliceToCutoff.reduce((acc, d) => acc + d.sales, 0);
     const cumUnitsCutoff = sliceToCutoff.reduce((acc, d) => acc + d.units, 0);
@@ -1545,13 +1568,14 @@ export default function App() {
     let lySensorTicketsCutoff = 0;
     let lySensorTrafficCutoff = 0;
     sensorStores.forEach((st) => {
-      const slice = (records.stores[st.id] || []).slice(0, effectiveCutoffDay);
-      slice.forEach((r, idx) => {
-        if (dailyAll[idx]?.matchesFilter && r.trafficLY > 0) {
+      const rows = records.stores[st.id] || [];
+      for (let idx = effectiveStartDay - 1; idx < effectiveCutoffDay; idx++) {
+        const r = rows[idx];
+        if (r && dailyAll[idx]?.matchesFilter && r.trafficLY > 0) {
           lySensorTicketsCutoff += r.ticketsLY;
           lySensorTrafficCutoff += r.trafficLY;
         }
-      });
+      }
     });
 
     const cumCompliance =
@@ -1694,26 +1718,30 @@ export default function App() {
     losingLevers.sort((a, b) => a.impact - b.impact);
     const topLosingLever = losingLevers[0] || null;
 
-    const weeklySummary = weekDefs.map((w) => {
-      const daysInWeek = daily.filter((d) => d.week === w.week);
-      const ppto = daysInWeek.reduce((acc, d) => acc + d.ppto, 0);
-      const sales = daysInWeek.reduce((acc, d) => acc + d.sales, 0);
-      return {
-        ...w,
-        ppto,
-        sales,
-        pptoM: Number((ppto / 1_000_000).toFixed(1)),
-        salesM: Number((sales / 1_000_000).toFixed(1)),
-        compliance: ppto > 0 ? (sales / ppto) * 100 : 0,
-        debt: sales - ppto,
-      };
-    });
+    // Resúmenes al rango seleccionado (Desde — Hasta)
+    const weeklySummary = weekDefs
+      .map((w) => {
+        const daysInWeek = sliceToCutoff.filter((d) => d.week === w.week);
+        const ppto = daysInWeek.reduce((acc, d) => acc + d.ppto, 0);
+        const sales = daysInWeek.reduce((acc, d) => acc + d.sales, 0);
+        return {
+          ...w,
+          daysCount: daysInWeek.length,
+          ppto,
+          sales,
+          pptoM: Number((ppto / 1_000_000).toFixed(1)),
+          salesM: Number((sales / 1_000_000).toFixed(1)),
+          compliance: ppto > 0 ? (sales / ppto) * 100 : 0,
+          debt: sales - ppto,
+        };
+      })
+      .filter((w) => w.daysCount > 0);
 
     const dynamicEventNames = Array.from(
-      new Set(daily.map((d) => d.event).filter(Boolean))
+      new Set(sliceToCutoff.map((d) => d.event).filter(Boolean))
     );
     const eventSummary = dynamicEventNames.map((evName) => {
-      const daysInEv = daily.filter((d) => d.event === evName);
+      const daysInEv = sliceToCutoff.filter((d) => d.event === evName);
       const ppto = daysInEv.reduce((acc, d) => acc + d.ppto, 0);
       const sales = daysInEv.reduce((acc, d) => acc + d.sales, 0);
       return {
@@ -1729,23 +1757,29 @@ export default function App() {
       };
     });
 
-    const quincenaSummary = [1, 2].map((q) => {
-      const daysInQ = daily.filter((d) => d.quincena === q);
-      const ppto = daysInQ.reduce((acc, d) => acc + d.ppto, 0);
-      const sales = daysInQ.reduce((acc, d) => acc + d.sales, 0);
-      return {
-        quincenaNum: q,
-        label: q === 1 ? 'Quincena 1 (1 al 15)' : `Quincena 2 (16 al ${daysCount})`,
-        ppto,
-        sales,
-        compliance: ppto > 0 ? (sales / ppto) * 100 : 0,
-        debt: sales - ppto,
-      };
-    });
+    const quincenaSummary = [1, 2]
+      .map((q) => {
+        const daysInQ = sliceToCutoff.filter((d) => d.quincena === q);
+        const ppto = daysInQ.reduce((acc, d) => acc + d.ppto, 0);
+        const sales = daysInQ.reduce((acc, d) => acc + d.sales, 0);
+        return {
+          quincenaNum: q,
+          daysCount: daysInQ.length,
+          label:
+            q === 1
+              ? 'Quincena 1 (1 al 15)'
+              : `Quincena 2 (16 al ${daysCount})`,
+          ppto,
+          sales,
+          compliance: ppto > 0 ? (sales / ppto) * 100 : 0,
+          debt: sales - ppto,
+        };
+      })
+      .filter((q) => q.daysCount > 0);
 
     const dayTypeSummary = ['Entre semana', 'Sábado', 'Domingo', 'Festivo'].map(
       (dt) => {
-        const daysInDt = daily.filter((d) => d.dayType === dt);
+        const daysInDt = sliceToCutoff.filter((d) => d.dayType === dt);
         const ppto = daysInDt.reduce((acc, d) => acc + d.ppto, 0);
         const sales = daysInDt.reduce((acc, d) => acc + d.sales, 0);
         return {
@@ -1760,17 +1794,16 @@ export default function App() {
     );
 
     const totalScopeSalesCutoff = visibleStores.reduce((sum, st) => {
-      const slice = (records.stores[st.id] || []).slice(0, effectiveCutoffDay);
-      return (
-        sum +
-        slice.reduce(
-          (a, r, idx) => (dailyAll[idx]?.matchesFilter ? a + r.sales : a),
-          0
-        )
-      );
+      const rows = records.stores[st.id] || [];
+      let storeSum = 0;
+      for (let idx = effectiveStartDay - 1; idx < effectiveCutoffDay; idx++) {
+        if (dailyAll[idx]?.matchesFilter && rows[idx]) {
+          storeSum += rows[idx].sales;
+        }
+      }
+      return sum + storeSum;
     }, 0);
 
-    // Métricas completas por tienda (incluye venta perdida y teléfono WhatsApp)
     const computeStoreMetric = (st) => {
       const stCanal = config.storeCanals?.[st.id] || st.canal;
       const hasSensor = stCanal !== 'FQ';
@@ -1780,8 +1813,10 @@ export default function App() {
         0
       );
       const slice = rows
-        .slice(0, effectiveCutoffDay)
-        .filter((_, idx) => dailyAll[idx]?.matchesFilter);
+        .slice(effectiveStartDay - 1, effectiveCutoffDay)
+        .filter(
+          (_, offset) => dailyAll[effectiveStartDay - 1 + offset]?.matchesFilter
+        );
 
       const cutoffDayRec = rows[effectiveCutoffDay - 1] || { ppto: 0, sales: 0 };
       const operatedDays = slice.filter((r) => r.operated).length;
@@ -1967,6 +2002,7 @@ export default function App() {
     records,
     config,
     eventsMap,
+    effectiveStartDay,
     effectiveCutoffDay,
     storeFilter,
     activationFilter,
@@ -1976,13 +2012,23 @@ export default function App() {
   ]);
 
   // ============================================================================
-  // GENERADORES DE MENSAJES WHATSAPP (PARA CLARA / GERENCIA Y POR CADA TIENDA)
+  // GENERADORES DE MENSAJES WHATSAPP (CLARA ENFOCADO EN VENTA PERDIDA + TIENDAS)
   // ============================================================================
+
+  const startDateFormatted = `${String(effectiveStartDay).padStart(
+    2,
+    '0'
+  )}/${String(config.monthNum).padStart(2, '0')}/${config.year}`;
 
   const cutoffDateFormatted = `${String(effectiveCutoffDay).padStart(
     2,
     '0'
   )}/${String(config.monthNum).padStart(2, '0')}/${config.year}`;
+
+  const dateRangeLabel =
+    effectiveStartDay === 1
+      ? `al ${cutoffDateFormatted}`
+      : `del ${startDateFormatted} al ${cutoffDateFormatted}`;
 
   const buildExecutiveWhatsAppMessage = () => {
     const bossName = (config.managerName || 'Clara').trim();
@@ -2035,7 +2081,7 @@ export default function App() {
     });
 
     const lines = [
-      `Hola *${bossName}*, te comparto el reporte de *VENTA PERDIDA REAL* de *${config.zoneCode}* al corte del *${cutoffDateFormatted}* (${activeMonthName} ${config.year}).`,
+      `Hola *${bossName}*, te comparto el reporte de *VENTA PERDIDA REAL* de *${config.zoneCode}* (${dateRangeLabel} · ${activeMonthName} ${config.year}).`,
       `▪ Vista: ${scopeTitle} | Filtro: ${getActivationFilterLabel()}`,
       ``,
       `*1. RESUMEN DE VENTA PERDIDA*`,
@@ -2096,12 +2142,12 @@ export default function App() {
 
     const lines = [
       `Hola equipo *${st.name}*,`,
-      `Te comparto el seguimiento de tu tienda al corte del *${cutoffDateFormatted}* (${activeMonthName} ${config.year}):`,
+      `Te comparto el seguimiento de tu tienda (${dateRangeLabel} · ${activeMonthName} ${config.year}):`,
       ``,
       `*1. PRESUPUESTO Y VENTA*`,
       `• Ppto Mes: *${fmtMillions(st.monthPptoStore, 1)}*`,
-      `• Ppto Acum. al corte: *${fmtMillions(st.ppto, 1)}*`,
-      `• Venta Acumulada: *${fmtMillions(st.sales, 1)}*`,
+      `• Ppto Rango (${dateRangeLabel}): *${fmtMillions(st.ppto, 1)}*`,
+      `• Venta Rango: *${fmtMillions(st.sales, 1)}*`,
       `• % Cumplimiento: *${fmtPct(st.compliance, 1)}*`,
       `• ${st.debt < 0 ? 'Deuda' : 'Colchón'} vs Ppto: *${fmtMillions(
         st.debt,
@@ -2141,6 +2187,7 @@ export default function App() {
 
     return lines.join('\n');
   };
+
   const handleCopyText = async (text, keyLabel, toastMsg) => {
     let copied = false;
     try {
@@ -2280,7 +2327,12 @@ export default function App() {
               debt,
             };
           })
-          .filter((row) => matchesEventFilter(row, activationFilter));
+          .filter(
+            (row) =>
+              row.day >= effectiveStartDay &&
+              row.day <= effectiveCutoffDay &&
+              matchesEventFilter(row, activationFilter)
+          );
       });
   }, [
     visibleStores,
@@ -2289,6 +2341,8 @@ export default function App() {
     config,
     eventsMap,
     activationFilter,
+    effectiveStartDay,
+    effectiveCutoffDay,
   ]);
 
   const semaforoSort = useSortableRows(analytics.levers);
@@ -2372,7 +2426,7 @@ export default function App() {
   };
 
   // ============================================================================
-  // BARRA DE FILTROS REUTILIZABLE (COMPACTA EN MÓVIL, COMPLETA EN PC)
+  // BARRA DE FILTROS REUTILIZABLE (CANAL + TIENDA + ACTIVACIONES + DESDE/HASTA)
   // ============================================================================
 
   const activeCanalTitle = CANAL_LABELS[canalFilter] || canalFilter;
@@ -2441,13 +2495,13 @@ export default function App() {
             className="w-full bg-transparent text-slate-950 font-extrabold text-xs sm:text-sm text-center focus:outline-none cursor-pointer"
           >
             <option value="ALL">
-              Todos los días del mes ({analytics.dailyAll.length} días)
+              Todos los días del rango ({analytics.daily.length} días)
             </option>
             <option value="WITH_ACT">
-              ⚡ Solo días CON Activación ({analytics.activationComparison.con.dias} días al corte)
+              ⚡ Solo días CON Activación ({analytics.activationComparison.con.dias} días)
             </option>
             <option value="WITHOUT_ACT">
-              📅 Solo días SIN Activación / Base ({analytics.activationComparison.sin.dias} días al corte)
+              📅 Solo días SIN Activación / Base ({analytics.activationComparison.sin.dias} días)
             </option>
 
             {monthUniqueEvents.activations.length > 0 && (
@@ -2489,6 +2543,83 @@ export default function App() {
           )}
         </div>
       </div>
+
+      {/* FILA 3: RANGO DE FECHAS DESDE — HASTA */}
+      <div className="grid grid-cols-1 md:grid-cols-12 items-stretch border-t border-slate-200">
+        <div className="md:col-span-2 bg-[#334155] text-white px-3 sm:px-4 py-1.5 sm:py-2.5 flex items-center gap-1.5 font-extrabold text-[11px] sm:text-xs uppercase tracking-wider">
+          <Calendar className="w-3.5 h-3.5 shrink-0" />
+          <span>FECHAS:</span>
+        </div>
+
+        <div className="md:col-span-3 bg-white px-3 py-1.5 flex items-center gap-2 border-y md:border-y-0 md:border-x border-slate-200">
+          <span className="text-[11px] font-extrabold text-slate-600 uppercase shrink-0">
+            Desde:
+          </span>
+          <select
+            value={effectiveStartDay}
+            onChange={(e) => handleStartDayChange(e.target.value)}
+            className="w-full bg-sky-50 border border-sky-200 rounded-md px-2 py-1 text-slate-950 font-extrabold text-xs focus:outline-none cursor-pointer"
+          >
+            {Array.from({ length: daysCount }, (_, i) => {
+              const d = i + 1;
+              const m = getDayMetadata(
+                d,
+                config.year,
+                config.monthNum,
+                config.holidays,
+                eventsMap
+              );
+              return (
+                <option key={d} value={d}>
+                  {m.dateStr} ({m.dayName})
+                </option>
+              );
+            })}
+          </select>
+        </div>
+
+        <div className="md:col-span-4 bg-white px-3 py-1.5 flex items-center gap-2 border-b md:border-b-0 md:border-r border-slate-200">
+          <span className="text-[11px] font-extrabold text-slate-600 uppercase shrink-0">
+            Hasta:
+          </span>
+          <select
+            value={effectiveCutoffDay}
+            onChange={(e) => handleCutoffDayChange(e.target.value)}
+            className="w-full bg-sky-50 border border-sky-200 rounded-md px-2 py-1 text-slate-950 font-extrabold text-xs focus:outline-none cursor-pointer"
+          >
+            {Array.from({ length: daysCount }, (_, i) => {
+              const d = i + 1;
+              const m = getDayMetadata(
+                d,
+                config.year,
+                config.monthNum,
+                config.holidays,
+                eventsMap
+              );
+              return (
+                <option key={d} value={d}>
+                  {m.dateStr} ({m.dayName})
+                </option>
+              );
+            })}
+          </select>
+        </div>
+
+        <div className="md:col-span-3 px-3 py-1.5 flex items-center justify-between gap-2 bg-slate-50">
+          <span className="text-[11px] font-bold text-slate-700">
+            {effectiveCutoffDay - effectiveStartDay + 1} día(s) en vista
+          </span>
+          {effectiveStartDay > 1 && (
+            <button
+              type="button"
+              onClick={() => setStartDay(1)}
+              className="px-2 py-1 rounded-md bg-slate-200 hover:bg-slate-300 text-slate-900 font-extrabold text-[11px] shrink-0 cursor-pointer"
+            >
+              Desde día 1
+            </button>
+          )}
+        </div>
+      </div>
     </div>
   );
 
@@ -2499,9 +2630,7 @@ export default function App() {
         <div className="bg-slate-900 text-white px-3 sm:px-4 py-2 flex flex-wrap items-center justify-between gap-1.5">
           <div className="flex items-center gap-1.5 text-[11px] sm:text-xs font-extrabold uppercase tracking-wider">
             <Zap className="w-3.5 h-3.5 text-teal-400 shrink-0" />
-            <span>
-              ACTIVACIONES VS. BASE ({cutoffDateFormatted})
-            </span>
+            <span>ACTIVACIONES VS. BASE ({dateRangeLabel})</span>
           </div>
           <span className="text-[10.5px] sm:text-[11px] text-slate-300 font-semibold">
             Prom. diario · {activeScopeLabel}
@@ -2662,7 +2791,8 @@ export default function App() {
       </div>
     );
   };
-  // Datos preparados para curvas suaves (corta los días futuros sin venta para no caer a $0)
+
+  // Datos preparados para curvas suaves en el rango Desde — Hasta
   const dailyAreaSalesData = useMemo(
     () =>
       analytics.daily.map((d) => ({
@@ -2699,7 +2829,7 @@ export default function App() {
     [analytics.allStoresMetrics, sentWhatsAppIds]
   );
 
-  // ============================================================================
+// ============================================================================
   // RENDERIZADO PRINCIPAL
   // ============================================================================
 
@@ -2769,10 +2899,10 @@ export default function App() {
                 </div>
                 <div>
                   <h3 className="text-sm sm:text-base font-extrabold uppercase tracking-wide">
-                    Centro de Envío WhatsApp · Corte {cutoffDateFormatted}
+                    Centro de Envío WhatsApp · {dateRangeLabel}
                   </h3>
                   <p className="text-[11px] sm:text-xs text-slate-300">
-                    Envía en 1 clic el corte ejecutivo a {config.managerName || 'Clara'} y el reporte personalizado a cada tienda.
+                    Envía en 1 clic el informe de Venta Perdida Real a {config.managerName || 'Clara'} y el reporte personalizado a cada tienda.
                   </p>
                 </div>
               </div>
@@ -2811,7 +2941,7 @@ export default function App() {
                 </div>
 
                 <p className="text-xs text-slate-700">
-                  Incluye resumen consolidado ({activeScopeLabel}), cumplimiento, deuda/colchón, impacto de activaciones, KPIs y listado de todas las tiendas.
+                  Enfocado en <strong>Venta Perdida Real</strong> ({activeScopeLabel}): pérdida neta, impacto por palanca (Conv., APF, PPF, PPA) y ranking de tiendas de mayor a menor pérdida.
                 </p>
 
                 <div className="flex flex-wrap items-center gap-2">
@@ -2837,7 +2967,7 @@ export default function App() {
                       handleCopyText(
                         buildExecutiveWhatsAppMessage(),
                         'MANAGER',
-                        `Reporte ejecutivo para ${config.managerName || 'Clara'} copiado.`
+                        `Reporte de Venta Perdida para ${config.managerName || 'Clara'} copiado.`
                       )
                     }
                     className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-emerald-100 text-slate-950 border border-emerald-300 text-xs font-bold cursor-pointer"
@@ -3315,7 +3445,7 @@ export default function App() {
           </div>
         </div>
       )}
-      
+
       {/* ======================================================================
           BARRA SUPERIOR COMPACTA EN CELULAR Y COMPLETA EN PC
          ====================================================================== */}
@@ -3503,12 +3633,12 @@ export default function App() {
               )}
             </div>
 
-            {/* DERECHA PC: BARRA COMPLETA SIN CAMBIOS */}
+            {/* DERECHA PC: BARRA COMPLETA */}
             <div className="hidden md:flex flex-wrap items-center gap-1.5">
               <button
                 onClick={() => setBulkModalOpen(true)}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-extrabold bg-[#4F46E5] hover:bg-indigo-700 text-white shadow-xs transition-colors cursor-pointer"
-                title="Cargar Presupuesto o Año Pasado de todo el mes desde Excel"
+                title="Cargar Ventas 2026, Presupuesto o Año Pasado desde Excel"
               >
                 <FileUp className="w-3.5 h-3.5" />
                 <span>Cargue Masivo (Excel)</span>
@@ -3675,17 +3805,17 @@ export default function App() {
                     {activeMonthName} {config.year}
                   </span>{' '}
                   · Líder: <span className="font-semibold text-white">{config.leader}</span> ·
-                  Corte: <span className="font-bold text-sky-300">{cutoffDateFormatted}</span>
+                  Rango: <span className="font-bold text-sky-300">{dateRangeLabel}</span>
                 </div>
 
                 <div className="flex items-center gap-2">
                   <label htmlFor="cutoff-select" className="text-xs font-semibold text-slate-200">
-                    Corte:
+                    Hasta:
                   </label>
                   <select
                     id="cutoff-select"
                     value={effectiveCutoffDay}
-                    onChange={(e) => setCutoffDay(Number(e.target.value))}
+                    onChange={(e) => handleCutoffDayChange(e.target.value)}
                     className="bg-white text-slate-950 font-bold text-xs px-2 py-1 rounded border border-slate-300 focus:outline-none cursor-pointer"
                   >
                     {Array.from({ length: daysCount }, (_, i) => {
@@ -3720,7 +3850,7 @@ export default function App() {
                     : `Controles: ${analytics.warnings.length} alerta(s) de captura`}
                 </span>
                 <span className="text-[10.5px] sm:text-[11px] font-semibold text-slate-950">
-                  Acum. 01/{String(config.monthNum).padStart(2, '0')} al {cutoffDateFormatted}
+                  Vista: {startDateFormatted} al {cutoffDateFormatted}
                 </span>
               </div>
 
@@ -3729,11 +3859,11 @@ export default function App() {
 
             {renderActivationComparisonCard()}
 
-            {/* BLOQUE 1 DE 6 KPI CARDS (2 COLUMNAS EN CELULAR, 6 EN PC) */}
+            {/* BLOQUE 1 DE 6 KPI CARDS */}
             <div className="grid grid-cols-2 lg:grid-cols-6 gap-2.5 sm:gap-3">
               <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs">
                 <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
-                  PPTO ACUMULADO
+                  PPTO RANGO
                 </div>
                 <div className="text-lg sm:text-2xl font-black text-slate-950 mt-1">
                   {fmtMillions(analytics.cumPptoCutoff, 1)}
@@ -3748,7 +3878,7 @@ export default function App() {
 
               <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs">
                 <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
-                  VENTA ACUMULADA
+                  VENTA RANGO
                 </div>
                 <div className="text-lg sm:text-2xl font-black text-slate-950 mt-1">
                   {fmtMillions(analytics.cumSalesCutoff, 1)}
@@ -3838,7 +3968,7 @@ export default function App() {
               </div>
             </div>
 
-            {/* BLOQUE 2 DE 6 KPI CARDS (2 COLUMNAS EN CELULAR, 6 EN PC) */}
+            {/* BLOQUE 2 DE 6 KPI CARDS */}
             <div className="grid grid-cols-2 lg:grid-cols-6 gap-2.5 sm:gap-3">
               <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs">
                 <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
@@ -3918,7 +4048,7 @@ export default function App() {
 
               <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs">
                 <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
-                  TRÁFICO ACUM.
+                  TRÁFICO RANGO
                 </div>
                 <div className="text-lg sm:text-2xl font-black text-slate-950 mt-1">
                   {analytics.hasTrafficScope
@@ -3932,7 +4062,7 @@ export default function App() {
 
               <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs">
                 <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
-                  FACTURAS ACUM.
+                  FACTURAS RANGO
                 </div>
                 <div className="text-lg sm:text-2xl font-black text-slate-950 mt-1">
                   {fmtInt(analytics.cumTicketsCutoff, true)}
@@ -3949,7 +4079,7 @@ export default function App() {
             {/* EVOLUCIÓN DIARIA: CURVA SUAVE CON RELLENO DEGRADADO MODERNO */}
             <div className="space-y-2.5 sm:space-y-3">
               <div className="bg-slate-200/80 text-[#0F172A] px-3.5 sm:px-4 py-2 rounded-lg font-extrabold text-xs sm:text-sm uppercase tracking-wider border border-slate-300">
-                EVOLUCIÓN DIARIA: PRESUPUESTO VS VENTA POR DÍA ($)
+                EVOLUCIÓN DIARIA: PRESUPUESTO VS VENTA ({dateRangeLabel})
               </div>
 
               <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-sm">
@@ -3980,7 +4110,7 @@ export default function App() {
                       <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
                       <XAxis
                         dataKey="dayLabel"
-                        interval={isMobile ? 4 : 0}
+                        interval={isMobile && dailyAreaSalesData.length > 10 ? 4 : 0}
                         tick={{
                           fill: '#09090B',
                           fontSize: isMobile ? 10 : 11,
@@ -4063,7 +4193,7 @@ export default function App() {
             {/* CUMPLIMIENTO POR SEMANA Y POR ACTIVACIÓN / EVENTO */}
             <div className="space-y-2.5 sm:space-y-3">
               <div className="bg-slate-200/80 text-[#0F172A] px-3.5 sm:px-4 py-2 rounded-lg font-extrabold text-xs sm:text-sm uppercase tracking-wider border border-slate-300">
-                CUMPLIMIENTO POR SEMANA Y POR ACTIVACIÓN / EVENTO
+                CUMPLIMIENTO POR SEMANA Y POR ACTIVACIÓN / EVENTO ({dateRangeLabel})
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -4234,7 +4364,7 @@ export default function App() {
               </div>
             </div>
 
-            {/* CURVAS DE TENDENCIA DIARIA (CORTADAS EN DÍAS CON OPERACIÓN REAL) */}
+            {/* CURVAS DE TENDENCIA DIARIA */}
             <div className="space-y-3 sm:space-y-4">
               <div className="bg-slate-200/80 text-[#0F172A] px-3.5 sm:px-4 py-2 rounded-lg font-extrabold text-xs sm:text-sm uppercase tracking-wider border border-slate-300">
                 COMPORTAMIENTO DIARIO DE KPIs (CURVA DE TENDENCIA)
@@ -4273,7 +4403,7 @@ export default function App() {
                         <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
                         <XAxis
                           dataKey="day"
-                          interval={isMobile ? 4 : 0}
+                          interval={isMobile && dailyTrendData.length > 10 ? 4 : 0}
                           tick={{
                             fill: '#09090B',
                             fontSize: isMobile ? 10 : 11,
@@ -4349,7 +4479,7 @@ export default function App() {
                         <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
                         <XAxis
                           dataKey="day"
-                          interval={isMobile ? 4 : 0}
+                          interval={isMobile && dailyTrendData.length > 10 ? 4 : 0}
                           tick={{
                             fill: '#09090B',
                             fontSize: isMobile ? 10 : 11,
@@ -4424,7 +4554,7 @@ export default function App() {
                         <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
                         <XAxis
                           dataKey="day"
-                          interval={isMobile ? 4 : 0}
+                          interval={isMobile && dailyTrendData.length > 10 ? 4 : 0}
                           tick={{
                             fill: '#09090B',
                             fontSize: isMobile ? 10 : 11,
@@ -4479,7 +4609,7 @@ export default function App() {
               </div>
             </div>
 
-            {/* VENTA PERDIDA REAL POR PALANCA Y SEMÁFORO (SIN ETIQUETAS PISADAS) */}
+            {/* VENTA PERDIDA REAL POR PALANCA Y SEMÁFORO */}
             <div className="space-y-2.5 sm:space-y-3">
               <div className="bg-slate-200/80 text-[#0F172A] px-3.5 sm:px-4 py-2 rounded-lg font-extrabold text-xs sm:text-sm uppercase tracking-wider border border-slate-300">
                 VENTA PERDIDA REAL POR PALANCA Y SEMÁFORO DE ZONA
@@ -4657,10 +4787,10 @@ export default function App() {
               </div>
             </div>
 
-            {/* ESTE AÑO VS AÑO PASADO (CURVA MODERNA + ETIQUETAS NEGATIVAS SIN SOLAPARSE) */}
+            {/* ESTE AÑO VS AÑO PASADO */}
             <div className="space-y-2.5 sm:space-y-3">
               <div className="bg-slate-200/80 text-[#0F172A] px-3.5 sm:px-4 py-2 rounded-lg font-extrabold text-xs sm:text-sm uppercase tracking-wider border border-slate-300">
-                ESTE AÑO VS AÑO PASADO (al corte · {activeScopeLabel})
+                ESTE AÑO VS AÑO PASADO ({dateRangeLabel} · {activeScopeLabel})
               </div>
 
               <div className="grid grid-cols-2 lg:grid-cols-6 gap-2.5 sm:gap-3">
@@ -4808,7 +4938,7 @@ export default function App() {
                         <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
                         <XAxis
                           dataKey="dayLabel"
-                          interval={isMobile ? 4 : 1}
+                          interval={isMobile && dailyAreaSalesData.length > 10 ? 4 : 1}
                           tick={{
                             fill: '#09090B',
                             fontSize: isMobile ? 10 : 11,
@@ -4949,7 +5079,7 @@ export default function App() {
             {/* DESEMPEÑO POR TIENDA */}
             <div className="space-y-3 sm:space-y-4">
               <div className="bg-slate-200/80 text-[#0F172A] px-3.5 sm:px-4 py-2 rounded-lg font-extrabold text-xs sm:text-sm uppercase tracking-wider border border-slate-300">
-                DESEMPEÑO POR TIENDA · {activeCanalTitle}
+                DESEMPEÑO POR TIENDA · {activeCanalTitle} ({dateRangeLabel})
               </div>
 
               <div className="grid grid-cols-2 lg:grid-cols-6 gap-2.5 sm:gap-3">
@@ -5022,7 +5152,7 @@ export default function App() {
                   <div className="text-lg sm:text-xl font-black text-slate-950 mt-1">
                     {fmtMillions(analytics.avgSalesPerStore, 1)}
                   </div>
-                  <div className="text-[11px] text-slate-950 mt-1">Al corte</div>
+                  <div className="text-[11px] text-slate-950 mt-1">En rango</div>
                 </div>
               </div>
 
@@ -5085,14 +5215,14 @@ export default function App() {
                       <Legend wrapperStyle={{ fontSize: '11px', fontWeight: 700 }} />
                       <Bar
                         dataKey="pptoM"
-                        name="Ppto acum. ($M)"
+                        name="Ppto rango ($M)"
                         fill="url(#gradStorePpto)"
                         maxBarSize={36}
                         radius={[6, 6, 0, 0]}
                       />
                       <Bar
                         dataKey="salesM"
-                        name="Venta acum. ($M)"
+                        name="Venta rango ($M)"
                         fill="url(#gradStoreSales)"
                         maxBarSize={36}
                         radius={[6, 6, 0, 0]}
@@ -5271,8 +5401,9 @@ export default function App() {
             </div>
           </div>
         )}
+
         {/* ====================================================================
-            PESTAÑA 2: RESUMEN ZONA
+            PESTAÑA 2: RESUMEN ZONA (RESÚMENES AL RANGO DESDE — HASTA)
            ==================================================================== */}
         {activeTab === 'resumen' && (
           <div className="space-y-4 sm:space-y-6">
@@ -5284,15 +5415,15 @@ export default function App() {
                     {activeStoreTitleSuffix}
                   </h2>
                   <p className="text-[11px] sm:text-xs text-slate-200">
-                    Corte al {cutoffDateFormatted} · Vista: {activeScopeLabel} ·{' '}
+                    Rango: {dateRangeLabel} · Vista: {activeScopeLabel} ·{' '}
                     {getActivationFilterLabel()}
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
-                  <span className="text-xs font-semibold text-slate-200">Corte:</span>
+                  <span className="text-xs font-semibold text-slate-200">Hasta:</span>
                   <select
                     value={effectiveCutoffDay}
-                    onChange={(e) => setCutoffDay(Number(e.target.value))}
+                    onChange={(e) => handleCutoffDayChange(e.target.value)}
                     className="bg-white text-slate-950 font-bold text-xs px-2.5 py-1 rounded cursor-pointer"
                   >
                     {Array.from({ length: daysCount }, (_, i) => (
@@ -5312,27 +5443,27 @@ export default function App() {
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
               <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
                 <div className="bg-slate-200/80 text-[#0F172A] px-4 py-2.5 font-extrabold text-xs uppercase">
-                  CORTE Y ACUMULADO DEL MES ({activeScopeLabel})
+                  CORTE Y ACUMULADO ({dateRangeLabel} · {activeScopeLabel})
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-xs sm:text-sm border-collapse">
                     <tbody className="divide-y divide-slate-200">
                       {[
-                        { label: 'Ppto del mes (filtro) ($)', val: fmtCOP(analytics.monthPpto), cls: 'text-slate-950' },
-                        { label: 'Ppto acumulado al corte ($)', val: fmtCOP(analytics.cumPptoCutoff), cls: 'text-slate-950' },
-                        { label: 'Venta acumulada al corte ($)', val: fmtCOP(analytics.cumSalesCutoff), cls: 'text-slate-950' },
-                        { label: '% Cumplimiento acumulado', val: fmtPct(analytics.cumCompliance, 1), cls: 'text-slate-950' },
+                        { label: 'Ppto total del mes ($)', val: fmtCOP(analytics.monthPpto), cls: 'text-slate-950' },
+                        { label: `Ppto rango (${dateRangeLabel}) ($)`, val: fmtCOP(analytics.cumPptoCutoff), cls: 'text-slate-950' },
+                        { label: `Venta rango (${dateRangeLabel}) ($)`, val: fmtCOP(analytics.cumSalesCutoff), cls: 'text-slate-950' },
+                        { label: '% Cumplimiento en rango', val: fmtPct(analytics.cumCompliance, 1), cls: 'text-slate-950' },
                         {
-                          label: 'Deuda (−) / Colchón (+) acumulado ($)',
+                          label: 'Deuda (−) / Colchón (+) en rango ($)',
                           val: fmtCOP(analytics.cumDebt),
                           cls: getSignedTextColor(analytics.cumDebt),
                         },
-                        { label: 'Ppto del día de corte ($)', val: fmtCOP(analytics.cutoffRow?.ppto || 0), cls: 'text-slate-950' },
-                        { label: 'Venta del día de corte ($)', val: fmtCOP(analytics.cutoffRow?.sales || 0), cls: 'text-slate-950' },
-                        { label: 'Unidades acumuladas', val: fmtInt(analytics.cumUnitsCutoff), cls: 'text-slate-950' },
-                        { label: 'Facturas acumuladas', val: fmtInt(analytics.cumTicketsCutoff), cls: 'text-slate-950' },
+                        { label: 'Ppto del día final ($)', val: fmtCOP(analytics.cutoffRow?.ppto || 0), cls: 'text-slate-950' },
+                        { label: 'Venta del día final ($)', val: fmtCOP(analytics.cutoffRow?.sales || 0), cls: 'text-slate-950' },
+                        { label: 'Unidades en rango', val: fmtInt(analytics.cumUnitsCutoff), cls: 'text-slate-950' },
+                        { label: 'Facturas en rango', val: fmtInt(analytics.cumTicketsCutoff), cls: 'text-slate-950' },
                         {
-                          label: 'Tráfico acumulado',
+                          label: 'Tráfico en rango',
                           val: analytics.hasTrafficScope
                             ? fmtInt(analytics.cumTrafficCutoff)
                             : 'N/A (FQ sin sensor)',
@@ -5368,7 +5499,7 @@ export default function App() {
 
               <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
                 <div className="bg-slate-200/80 text-[#0F172A] px-4 py-2.5 font-extrabold text-xs uppercase">
-                  ESTE AÑO VS AÑO PASADO ({activeScopeLabel})
+                  ESTE AÑO VS AÑO PASADO ({dateRangeLabel})
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-xs sm:text-sm border-collapse">
@@ -5464,8 +5595,8 @@ export default function App() {
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
               <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
                 <div className="bg-[#0F172A] text-white px-4 py-2.5 font-extrabold text-xs uppercase flex justify-between">
-                  <span>RESUMEN POR SEMANA COMERCIAL</span>
-                  <span className="text-[11px] font-normal text-sky-300 hidden sm:inline">Clic para ordenar</span>
+                  <span>RESUMEN POR SEMANA ({dateRangeLabel})</span>
+                  <span className="text-[11px] font-normal text-sky-300 hidden sm:inline">Cierre en domingo</span>
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-xs sm:text-sm border-collapse">
@@ -5497,7 +5628,7 @@ export default function App() {
 
               <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
                 <div className="bg-[#0F172A] text-white px-4 py-2.5 font-extrabold text-xs uppercase flex justify-between">
-                  <span>RESUMEN POR ACTIVACIÓN / EVENTO</span>
+                  <span>RESUMEN POR ACTIVACIÓN / EVENTO ({dateRangeLabel})</span>
                   <span className="text-[11px] font-normal text-sky-300 hidden sm:inline">Clic para ordenar</span>
                 </div>
                 <div className="overflow-x-auto">
@@ -5539,7 +5670,7 @@ export default function App() {
 
               <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
                 <div className="bg-[#0F172A] text-white px-4 py-2.5 font-extrabold text-xs uppercase">
-                  RESUMEN POR QUINCENA
+                  RESUMEN POR QUINCENA ({dateRangeLabel})
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-xs sm:text-sm border-collapse">
@@ -5567,7 +5698,7 @@ export default function App() {
 
               <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
                 <div className="bg-[#0F172A] text-white px-4 py-2.5 font-extrabold text-xs uppercase">
-                  RESUMEN POR TIPO DE DÍA
+                  RESUMEN POR TIPO DE DÍA ({dateRangeLabel})
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-xs sm:text-sm border-collapse">
@@ -5599,7 +5730,7 @@ export default function App() {
         )}
 
         {/* ====================================================================
-            PESTAÑA 3: CAPTURA POR TIENDA Y DÍA
+            PESTAÑA 3: CAPTURA POR TIENDA Y DÍA (MES COMPLETO PARA CARGUE)
            ==================================================================== */}
         {activeTab === 'captura' && (
           <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
@@ -5620,7 +5751,7 @@ export default function App() {
                 className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-extrabold bg-[#4F46E5] hover:bg-indigo-700 text-white cursor-pointer"
               >
                 <FileUp className="w-3.5 h-3.5" />
-                <span>Pegar Ppto / LY Excel</span>
+                <span>Pegar Ventas / Ppto Excel</span>
               </button>
             </div>
 
@@ -5930,14 +6061,14 @@ export default function App() {
         )}
 
         {/* ====================================================================
-            PESTAÑA 4: VENTA POR TIENDA (CON ENVÍO RÁPIDO WHATSAPP POR FILA)
+            PESTAÑA 4: VENTA POR TIENDA (FILTRADA DESDE — HASTA + WHATSAPP)
            ==================================================================== */}
         {activeTab === 'tiendas' && (
           <div className="space-y-4 sm:space-y-5">
             <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
               <div className="bg-[#0F172A] text-white px-4 sm:px-5 py-3.5 flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-sm sm:text-base font-extrabold uppercase">
-                  RESUMEN COMPARATIVO POR TIENDA · {activeCanalTitle} ({cutoffDateFormatted})
+                  RESUMEN COMPARATIVO POR TIENDA · {activeCanalTitle} ({dateRangeLabel})
                 </h2>
                 <span className="text-[11px] sm:text-xs text-sky-300 font-semibold">
                   {getActivationFilterLabel()} · Clic en columna para ordenar
@@ -5953,8 +6084,8 @@ export default function App() {
                       <SortTh label="Canal" sortKey="canal" sortCfg={storesSummarySort.sortCfg} onSort={storesSummarySort.toggleSort} align="center" />
                       <SortTh label="Tienda" sortKey="name" sortCfg={storesSummarySort.sortCfg} onSort={storesSummarySort.toggleSort} align="left" />
                       <SortTh label="Días" sortKey="operatedDays" sortCfg={storesSummarySort.sortCfg} onSort={storesSummarySort.toggleSort} align="center" />
-                      <SortTh label="Ppto Acum." sortKey="ppto" sortCfg={storesSummarySort.sortCfg} onSort={storesSummarySort.toggleSort} />
-                      <SortTh label="Venta Acum." sortKey="sales" sortCfg={storesSummarySort.sortCfg} onSort={storesSummarySort.toggleSort} />
+                      <SortTh label="Ppto Rango" sortKey="ppto" sortCfg={storesSummarySort.sortCfg} onSort={storesSummarySort.toggleSort} />
+                      <SortTh label="Venta Rango" sortKey="sales" sortCfg={storesSummarySort.sortCfg} onSort={storesSummarySort.toggleSort} />
                       <SortTh label="% Cumpl." sortKey="compliance" sortCfg={storesSummarySort.sortCfg} onSort={storesSummarySort.toggleSort} />
                       <SortTh label="Deuda/Colchón" sortKey="debt" sortCfg={storesSummarySort.sortCfg} onSort={storesSummarySort.toggleSort} />
                       <SortTh label="Venta LY" sortKey="salesLY" sortCfg={storesSummarySort.sortCfg} onSort={storesSummarySort.toggleSort} />
@@ -6239,7 +6370,7 @@ export default function App() {
             <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
               <div className="bg-slate-100 px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-extrabold uppercase text-slate-950">
-                  DETALLE DIARIO POR TIENDA ({storeDetailFlatRows.length} REGISTROS)
+                  DETALLE DIARIO POR TIENDA ({storeDetailFlatRows.length} REGISTROS · {dateRangeLabel})
                 </span>
                 <div className="flex flex-wrap items-center gap-1.5">
                   <button
@@ -6411,7 +6542,7 @@ export default function App() {
         )}
 
         {/* ====================================================================
-            PESTAÑA 5: VENTA PERDIDA REAL
+            PESTAÑA 5: VENTA PERDIDA REAL (FILTRADA DESDE — HASTA)
            ==================================================================== */}
         {activeTab === 'perdida' && (
           <div className="space-y-4 sm:space-y-6">
@@ -6427,10 +6558,10 @@ export default function App() {
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
-                  <span className="text-xs font-semibold text-slate-200">Corte:</span>
+                  <span className="text-xs font-semibold text-slate-200">Hasta:</span>
                   <select
                     value={effectiveCutoffDay}
-                    onChange={(e) => setCutoffDay(Number(e.target.value))}
+                    onChange={(e) => handleCutoffDayChange(e.target.value)}
                     className="bg-white text-slate-950 font-bold text-xs px-2.5 py-1 rounded cursor-pointer"
                   >
                     {Array.from({ length: daysCount }, (_, i) => (
@@ -6515,7 +6646,7 @@ export default function App() {
 
               <div className="lg:col-span-8 bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
                 <div className="bg-slate-200/80 text-[#0F172A] px-4 py-2.5 font-extrabold text-xs uppercase">
-                  VENTA PERDIDA (−) / A FAVOR (+) REAL · AL CORTE ({cutoffDateFormatted})
+                  VENTA PERDIDA (−) / A FAVOR (+) REAL · ({dateRangeLabel})
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-xs sm:text-sm border-collapse">
@@ -6603,7 +6734,7 @@ export default function App() {
             <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
               <div className="bg-[#0F172A] text-white px-4 py-2.5 font-extrabold text-xs uppercase flex justify-between">
                 <span>
-                  DETALLE DIARIO DE VENTA PERDIDA REAL ({dailyLostSort.sortedRows.length} DÍAS)
+                  DETALLE DIARIO DE VENTA PERDIDA REAL ({dailyLostSort.sortedRows.length} DÍAS · {dateRangeLabel})
                 </span>
                 <span className="text-[11px] font-normal text-sky-300 hidden sm:inline">Clic para ordenar</span>
               </div>
@@ -6626,12 +6757,7 @@ export default function App() {
                   </thead>
                   <tbody className="divide-y divide-slate-200">
                     {dailyLostSort.sortedRows.map((d) => (
-                      <tr
-                        key={d.day}
-                        className={`hover:bg-slate-50 ${
-                          d.day > effectiveCutoffDay ? 'opacity-50 bg-slate-50/60' : ''
-                        }`}
-                      >
+                      <tr key={d.day} className="hover:bg-slate-50">
                         <td className="py-2 px-3 text-center font-bold text-slate-950 whitespace-nowrap">{d.dateStr}</td>
                         <td className="py-2 px-2 text-center text-slate-950">{d.dayName}</td>
                         <td className="py-2 px-2 text-slate-950 whitespace-nowrap">
@@ -6698,7 +6824,7 @@ export default function App() {
                   PARÁMETROS · TIENDAS, WHATSAPP (CLARA Y PDV) Y ACTIVACIONES
                 </h2>
                 <p className="text-[11px] sm:text-xs text-slate-300 mt-0.5">
-                  Configura los números de WhatsApp de tu jefe y de cada tienda, agrega/edita tiendas y gestiona las activaciones semanales.
+                  Configura los números de WhatsApp de tu jefe y de cada tienda, agrega/edita tiendas y gestiona las activaciones semanales (cierre en domingo).
                 </p>
               </div>
 
@@ -6738,7 +6864,7 @@ export default function App() {
                 <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200 space-y-2.5">
                   <div className="flex items-center gap-1.5 text-xs font-extrabold uppercase text-emerald-900">
                     <UserCheck className="w-4 h-4 text-[#059669]" />
-                    <span>WhatsApp de Gerencia / Jefe (Reporte Ejecutivo)</span>
+                    <span>WhatsApp de Gerencia / Jefe (Reporte Venta Perdida)</span>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <div>
@@ -7004,7 +7130,7 @@ export default function App() {
                 </div>
               </div>
 
-              {/* COLUMNA DERECHA: CALENDARIO MANUAL DE ACTIVACIONES SEMANALES */}
+              {/* COLUMNA DERECHA: CALENDARIO MANUAL DE ACTIVACIONES (SEMANAS CERRANDO EN DOMINGO) */}
               <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden flex flex-col">
                 <div className="bg-slate-200/80 text-[#0F172A] px-4 py-2.5 font-extrabold text-xs uppercase flex items-center justify-between">
                   <span>
@@ -7025,7 +7151,7 @@ export default function App() {
                       <span>Aplicar activación a una semana o rango</span>
                     </span>
                     <div className="flex flex-wrap gap-1">
-                      {getWeekDefinitions(daysCount).map((w) => (
+                      {getWeekDefinitions(config.year, config.monthNum).map((w) => (
                         <button
                           key={w.week}
                           type="button"
