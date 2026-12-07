@@ -52,10 +52,12 @@ function extractGlobalConfig(cfg) {
   const effectiveStores = getEffectiveStores(cfg);
   const storeNames = {};
   const storeCanals = {};
+  const storePhones = {};
 
   effectiveStores.forEach((st) => {
     storeNames[st.id] = st.name;
     storeCanals[st.id] = st.canal;
+    storePhones[st.id] = st.phone || '';
   });
 
   return {
@@ -63,12 +65,15 @@ function extractGlobalConfig(cfg) {
     zoneName: cfg.zoneName || INITIAL_CONFIG.zoneName,
     channel: cfg.channel || INITIAL_CONFIG.channel,
     leader: cfg.leader || INITIAL_CONFIG.leader,
+    managerName: cfg.managerName !== undefined ? cfg.managerName : INITIAL_CONFIG.managerName,
+    managerPhone: String(cfg.managerPhone || '').trim(),
     targetConversion: Number(cfg.targetConversion) || INITIAL_CONFIG.targetConversion,
     targetAPF: Number(cfg.targetAPF) || INITIAL_CONFIG.targetAPF,
     targetPPF: Number(cfg.targetPPF) || INITIAL_CONFIG.targetPPF,
     storesList: effectiveStores,
     storeNames,
     storeCanals,
+    storePhones,
   };
 }
 
@@ -128,7 +133,6 @@ export function useCloudSync({
     };
   }, [config, records, eventsMap, periodKey]);
 
-  // Intentar sesión anónima silenciosa por si las reglas de Firestore piden request.auth != null
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -139,7 +143,7 @@ export function useCloudSync({
           await authMod.signInAnonymously(auth);
         }
       } catch (e) {
-        // Si Authentication anónimo no está habilitado, continuamos directo con Firestore
+        // Continuamos directo con Firestore si Auth anónimo no está activo
       } finally {
         if (!cancelled) setAuthAttempted(true);
       }
@@ -149,7 +153,6 @@ export function useCloudSync({
     };
   }, []);
 
-  // Monitor de red del navegador
   useEffect(() => {
     const handleOnline = () => {
       setSyncStatus((prev) => (prev === 'offline' ? 'connecting' : prev));
@@ -165,9 +168,7 @@ export function useCloudSync({
     };
   }, []);
 
-  // ============================================================================
-  // 1. SUSCRIPCIÓN EN TIEMPO REAL A CONFIGURACIÓN GLOBAL (TIENDAS FQ/Q Y METAS)
-  // ============================================================================
+  // 1. Suscripción en tiempo real a configuración global (tiendas, teléfonos WhatsApp y metas)
   useEffect(() => {
     if (!authAttempted) return;
     if (!db) {
@@ -253,9 +254,7 @@ export function useCloudSync({
     return () => unsubscribe();
   }, [authAttempted, setConfig, localGlobalStorageKey]);
 
-  // ============================================================================
-  // 2. GUARDADO DE CONFIGURACIÓN GLOBAL CON DEBOUNCE
-  // ============================================================================
+  // 2. Guardado de configuración global con debounce
   const globalConfigHash = useRef('');
   const currentGlobalObj = extractGlobalConfig(config);
   const currentGlobalHash = stableHash(currentGlobalObj);
@@ -306,9 +305,7 @@ export function useCloudSync({
     return () => clearTimeout(timer);
   }, [currentGlobalHash, currentGlobalObj, localGlobalStorageKey]);
 
-  // ============================================================================
-  // 3. SUSCRIPCIÓN EN TIEMPO REAL AL MES ACTIVO (PERIODO YYYY_MM)
-  // ============================================================================
+  // 3. Suscripción en tiempo real al mes activo (periodo YYYY_MM)
   useEffect(() => {
     if (!authAttempted || !db) return;
 
@@ -466,9 +463,7 @@ export function useCloudSync({
     return () => unsubscribe();
   }, [authAttempted, config.year, config.monthNum, setRecords, setEventsMap, setConfig]);
 
-  // ============================================================================
-  // 4. GUARDADO AUTOMÁTICO DE VENTAS, PRESUPUESTOS, LY Y EVENTOS DEL MES ACTIVO
-  // ============================================================================
+  // 4. Guardado automático del mes activo
   const currentPeriodPayload = {
     records,
     eventsMap,
@@ -531,7 +526,7 @@ export function useCloudSync({
     config.monthNum,
   ]);
 
-  // Sincronización manual inmediata (también usado al guardar tiendas en Parámetros)
+  // Sincronización manual inmediata
   const forceSyncNow = useCallback(async () => {
     const snap = latestDataRef.current;
     const gConfig = extractGlobalConfig(snap.config);
