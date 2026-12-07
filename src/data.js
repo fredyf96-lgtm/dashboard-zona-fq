@@ -50,7 +50,7 @@ const DEFAULT_STORE_PHONES = Object.fromEntries(
 
 export const INITIAL_CONFIG = {
   year: 2026,
-  monthNum: 11,
+  monthNum: 12,
   zoneCode: 'ZONA FQ + Q',
   zoneName: 'Zona Comercial FQ + Q',
   channel: 'Franquicias & Tiendas Propias',
@@ -60,7 +60,7 @@ export const INITIAL_CONFIG = {
   targetConversion: 20.0,
   targetAPF: 2.0,
   targetPPF: 200000,
-  holidays: [2, 16],
+  holidays: [8, 25],
   storesList: STORES_CATALOG.map((s) => ({ ...s })),
   storeNames: DEFAULT_STORE_NAMES,
   storeCanals: DEFAULT_STORE_CANALS,
@@ -136,24 +136,24 @@ export function buildWhatsAppUrl(rawPhone, messageText) {
 
 export function getDaysInMonth(year, monthNum) {
   const y = Number(year) || 2026;
-  const m = Number(monthNum) || 11;
+  const m = Number(monthNum) || 12;
   return new Date(y, m, 0).getDate();
 }
 
 export function getPeriodKey(year, monthNum) {
   const y = Number(year) || 2026;
-  const m = String(Number(monthNum) || 11).padStart(2, '0');
+  const m = String(Number(monthNum) || 12).padStart(2, '0');
   return `${y}_${m}`;
 }
 
 export function getMonthLabel(monthNum) {
   const found = MONTHS_CATALOG.find((m) => m.num === Number(monthNum));
-  return found ? found.name : 'Noviembre';
+  return found ? found.name : 'Diciembre';
 }
 
 export function getMonthShortLabel(monthNum) {
   const found = MONTHS_CATALOG.find((m) => m.num === Number(monthNum));
-  return found ? found.short : 'Nov';
+  return found ? found.short : 'Dic';
 }
 
 export function getDefaultStoreDailyPpto(storeId, daysCount = 30) {
@@ -170,8 +170,126 @@ export function getDefaultStoreDailyPpto(storeId, daysCount = 30) {
   });
 }
 
+// ============================================================================
+// FESTIVOS OFICIALES DE COLOMBIA (LEY 51 DE 1983 EMILIANI + LEY 2578 DE 2026)
+// ============================================================================
+
+function getEasterSunday(year) {
+  const a = year % 19;
+  const b = Math.floor(year / 100);
+  const c = year % 100;
+  const d = Math.floor(b / 4);
+  const e = b % 4;
+  const f = Math.floor((b + 8) / 25);
+  const g = Math.floor((b - f + 1) / 3);
+  const h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4);
+  const k = c % 4;
+  const l = (32 + 2 * e + 2 * i - h - k) % 7;
+  const m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const month = Math.floor((h + l - 7 * m + 114) / 31);
+  const day = ((h + l - 7 * m + 114) % 31) + 1;
+  return new Date(year, month - 1, day);
+}
+
+function addDaysToDate(dateObj, days) {
+  return new Date(
+    dateObj.getFullYear(),
+    dateObj.getMonth(),
+    dateObj.getDate() + days
+  );
+}
+
+function moveToNextMonday(dateObj) {
+  const dow = dateObj.getDay(); // 0=Dom, 1=Lun ... 6=Sáb
+  if (dow === 1) return dateObj;
+  const diff = dow === 0 ? 1 : 8 - dow;
+  return addDaysToDate(dateObj, diff);
+}
+
+const COLOMBIA_HOLIDAYS_CACHE = {};
+
+export function getColombiaHolidaysForYear(year) {
+  const y = Number(year) || 2026;
+  if (COLOMBIA_HOLIDAYS_CACHE[y]) return COLOMBIA_HOLIDAYS_CACHE[y];
+
+  const easter = getEasterSunday(y);
+  const list = [
+    { date: new Date(y, 0, 1), name: 'Año Nuevo' },
+    { date: moveToNextMonday(new Date(y, 0, 6)), name: 'Reyes Magos' },
+    { date: moveToNextMonday(new Date(y, 2, 19)), name: 'Día de San José' },
+    { date: addDaysToDate(easter, -3), name: 'Jueves Santo' },
+    { date: addDaysToDate(easter, -2), name: 'Viernes Santo' },
+    { date: new Date(y, 4, 1), name: 'Día del Trabajo' },
+    {
+      date: moveToNextMonday(addDaysToDate(easter, 39)),
+      name: 'Ascensión del Señor',
+    },
+    {
+      date: moveToNextMonday(addDaysToDate(easter, 60)),
+      name: 'Corpus Christi',
+    },
+    {
+      date: moveToNextMonday(addDaysToDate(easter, 68)),
+      name: 'Sagrado Corazón',
+    },
+    {
+      date: moveToNextMonday(new Date(y, 5, 29)),
+      name: 'San Pedro y San Pablo',
+    },
+    { date: new Date(y, 6, 20), name: 'Día de la Independencia' },
+    { date: new Date(y, 7, 7), name: 'Batalla de Boyacá' },
+    {
+      date: moveToNextMonday(new Date(y, 7, 15)),
+      name: 'Asunción de la Virgen',
+    },
+    { date: moveToNextMonday(new Date(y, 9, 12)), name: 'Día de la Raza' },
+    { date: moveToNextMonday(new Date(y, 10, 1)), name: 'Todos los Santos' },
+    {
+      date: moveToNextMonday(new Date(y, 10, 11)),
+      name: 'Independencia de Cartagena',
+    },
+    { date: new Date(y, 11, 8), name: 'Inmaculada Concepción' },
+    { date: new Date(y, 11, 25), name: 'Navidad' },
+  ];
+
+  // Ley 2578 de 2026: Día Nacional de Nuestra Señora del Rosario de Chiquinquirá (9 de julio, Ley Emiliani)
+  if (y >= 2026) {
+    list.push({
+      date: moveToNextMonday(new Date(y, 6, 9)),
+      name: 'Virgen de Chiquinquirá',
+    });
+  }
+
+  const byMonth = {};
+  list.forEach(({ date, name }) => {
+    if (date.getFullYear() !== y) return;
+    const mNum = date.getMonth() + 1;
+    const dNum = date.getDate();
+    if (!byMonth[mNum]) byMonth[mNum] = {};
+    byMonth[mNum][dNum] = byMonth[mNum][dNum]
+      ? `${byMonth[mNum][dNum]} / ${name}`
+      : name;
+  });
+
+  COLOMBIA_HOLIDAYS_CACHE[y] = byMonth;
+  return byMonth;
+}
+
+export function getColombiaHolidaysForMonth(year, monthNum) {
+  const y = Number(year) || 2026;
+  const m = Number(monthNum) || 12;
+  const yearMap = getColombiaHolidaysForYear(y);
+  return yearMap[m] || {};
+}
+
+export function getColombiaHolidayDays(year, monthNum) {
+  return Object.keys(getColombiaHolidaysForMonth(year, monthNum))
+    .map(Number)
+    .sort((a, b) => a - b);
+}
+
 export function getWeekDefinitions(year = 2026, monthNum) {
-  // Compatibilidad si se llama con un solo argumento (daysCount)
   if (monthNum === undefined && Number(year) <= 31) {
     const daysCount = Number(year) || 30;
     const defs = [
@@ -247,19 +365,47 @@ export function matchesEventFilter(dayMeta, activationFilter = 'ALL') {
 }
 
 const DAY_NAMES_ES = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
+const DAY_FULL_NAMES_ES = [
+  'Domingo',
+  'Lunes',
+  'Martes',
+  'Miércoles',
+  'Jueves',
+  'Viernes',
+  'Sábado',
+];
 
-export function getDayMetadata(day, year, monthNum, holidays = [], eventsMap = {}) {
+export const DAY_TYPE_SORT_ORDER = [
+  'Lunes',
+  'Lunes festivo',
+  'Martes',
+  'Martes festivo',
+  'Miércoles',
+  'Miércoles festivo',
+  'Jueves',
+  'Jueves festivo',
+  'Viernes',
+  'Viernes festivo',
+  'Sábado',
+  'Sábado festivo',
+  'Domingo',
+  'Domingo festivo',
+];
+
+export function getDayMetadata(day, year, monthNum, _holidaysIgnored = [], eventsMap = {}) {
   const y = Number(year) || 2026;
-  const m = Number(monthNum) || 11;
+  const m = Number(monthNum) || 12;
   const dateObj = new Date(y, m - 1, day);
   const dow = dateObj.getDay();
   const dayName = DAY_NAMES_ES[dow];
-  const isHoliday = Array.isArray(holidays) && holidays.includes(day);
+  const dayFullName = DAY_FULL_NAMES_ES[dow];
 
-  let dayType = 'Entre semana';
-  if (isHoliday) dayType = 'Festivo';
-  else if (dow === 6) dayType = 'Sábado';
-  else if (dow === 0) dayType = 'Domingo';
+  // Usa siempre los festivos oficiales de Colombia para el año y mes activos
+  const monthHolidaysMap = getColombiaHolidaysForMonth(y, m);
+  const holidayName = monthHolidaysMap[day] || '';
+  const isHoliday = Boolean(holidayName);
+
+  const dayType = isHoliday ? `${dayFullName} festivo` : dayFullName;
 
   const weekDefs = getWeekDefinitions(y, m);
   const matchedWeek = weekDefs.find((w) => day >= w.start && day <= w.end);
@@ -292,7 +438,10 @@ export function getDayMetadata(day, year, monthNum, holidays = [], eventsMap = {
     dateStr: `${dd}/${mm}/${y}`,
     shortLabel: `${dd} ${monthShort} (${dayName})`,
     dayName,
+    dayFullName,
     dayType,
+    isHoliday,
+    holidayName,
     week,
     quincena,
     event: defaultEvent,
@@ -322,7 +471,7 @@ export function getMonthUniqueEvents(year, monthNum, holidays = [], eventsMap = 
 
 export function createEmptyStoreRecords(
   year = 2026,
-  monthNum = 11,
+  monthNum = 12,
   storesList = STORES_CATALOG
 ) {
   const daysCount = getDaysInMonth(year, monthNum);
@@ -349,7 +498,7 @@ export function createEmptyStoreRecords(
 export function normalizeStoreRecords(
   rawRecords,
   year = 2026,
-  monthNum = 11,
+  monthNum = 12,
   storesList = STORES_CATALOG
 ) {
   const daysCount = getDaysInMonth(year, monthNum);
@@ -426,7 +575,6 @@ function buildStoreMatcher(storesCatalog, storeNames) {
     const codeFromName = extractCanonicalStoreCode(customName);
     const codeFromId = extractCanonicalStoreCode(st.id);
 
-    // Prioriza el código del nombre personalizado (ej: Q001 llamado Q155)
     if (codeFromName) codeMap.set(codeFromName, st.id);
     if (codeFromId && !codeMap.has(codeFromId)) codeMap.set(codeFromId, st.id);
 
@@ -601,7 +749,6 @@ export function parseDailySalesReportFromExcel(
     line.split(delimiter).map((c) => c.replace(/^"|"$/g, '').trim())
   );
 
-  // Detectar si la primera fila contiene encabezados del informe
   const firstRowNorm = matrix[0].map((c) => normalizeTextKey(c));
   const hasHeader = firstRowNorm.some(
     (c) =>
@@ -611,7 +758,6 @@ export function parseDailySalesReportFromExcel(
       c.includes('facturas (ano actual)')
   );
 
-  // Índices por defecto según el formato oficial "Informe de ventas diario.xlsx"
   let colMap = {
     store: 0,
     ppto: 1,
