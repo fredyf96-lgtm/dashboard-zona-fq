@@ -170,20 +170,45 @@ export function getDefaultStoreDailyPpto(storeId, daysCount = 30) {
   });
 }
 
-export function getWeekDefinitions(daysCount = 30) {
-  const defs = [
-    { week: 1, start: 1, end: Math.min(7, daysCount) },
-    { week: 2, start: 8, end: Math.min(14, daysCount) },
-    { week: 3, start: 15, end: Math.min(21, daysCount) },
-    { week: 4, start: 22, end: Math.min(28, daysCount) },
-  ];
-  if (daysCount > 28) {
-    defs.push({ week: 5, start: 29, end: daysCount });
+export function getWeekDefinitions(year = 2026, monthNum) {
+  // Compatibilidad si se llama con un solo argumento (daysCount)
+  if (monthNum === undefined && Number(year) <= 31) {
+    const daysCount = Number(year) || 30;
+    const defs = [
+      { week: 1, start: 1, end: Math.min(7, daysCount) },
+      { week: 2, start: 8, end: Math.min(14, daysCount) },
+      { week: 3, start: 15, end: Math.min(21, daysCount) },
+      { week: 4, start: 22, end: Math.min(28, daysCount) },
+    ];
+    if (daysCount > 28) defs.push({ week: 5, start: 29, end: daysCount });
+    return defs.map((w) => ({
+      ...w,
+      label: `Sem ${w.week} (${w.start}-${w.end})`,
+    }));
   }
-  return defs.map((w) => ({
-    ...w,
-    label: `Sem ${w.week} (${w.start}-${w.end})`,
-  }));
+
+  const y = Number(year) || 2026;
+  const m = Number(monthNum) || 12;
+  const daysCount = getDaysInMonth(y, m);
+  const defs = [];
+  let start = 1;
+  let weekNum = 1;
+
+  for (let d = 1; d <= daysCount; d++) {
+    const dow = new Date(y, m - 1, d).getDay(); // 0 = Domingo
+    if (dow === 0 || d === daysCount) {
+      defs.push({
+        week: weekNum,
+        start,
+        end: d,
+        label: `Sem ${weekNum} (${start}-${d})`,
+      });
+      weekNum++;
+      start = d + 1;
+    }
+  }
+
+  return defs;
 }
 
 export const EVENT_ORDER = [
@@ -236,7 +261,9 @@ export function getDayMetadata(day, year, monthNum, holidays = [], eventsMap = {
   else if (dow === 6) dayType = 'Sábado';
   else if (dow === 0) dayType = 'Domingo';
 
-  const week = Math.min(5, Math.ceil(day / 7));
+  const weekDefs = getWeekDefinitions(y, m);
+  const matchedWeek = weekDefs.find((w) => day >= w.start && day <= w.end);
+  const week = matchedWeek ? matchedWeek.week : 1;
   const quincena = day <= 15 ? 1 : 2;
 
   const daysInM = getDaysInMonth(y, m);
