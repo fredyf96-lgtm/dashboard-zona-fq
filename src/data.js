@@ -130,9 +130,9 @@ export function buildWhatsAppUrl(rawPhone, messageText) {
   const normalized = normalizeWhatsAppPhone(rawPhone);
   const encoded = encodeURIComponent(messageText || '');
   if (normalized) {
-    return `https://wa.me/${normalized}?text=${encoded}`;
+    return `https://api.whatsapp.com/send?phone=${normalized}&text=${encoded}`;
   }
-  return `https://wa.me/?text=${encoded}`;
+  return `https://api.whatsapp.com/send?text=${encoded}`;
 }
 
 export function getDaysInMonth(year, monthNum) {
