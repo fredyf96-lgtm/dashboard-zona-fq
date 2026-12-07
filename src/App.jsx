@@ -60,9 +60,11 @@ import {
   getMonthLabel,
   getMonthShortLabel,
   getDefaultStoreDailyPpto,
+  getColombiaHolidaysForMonth,
   INITIAL_CONFIG,
   getWeekDefinitions,
   EVENT_ORDER,
+  DAY_TYPE_SORT_ORDER,
   isActivationEvent,
   matchesEventFilter,
   getDayMetadata,
@@ -349,6 +351,13 @@ export default function App() {
     [config.monthNum]
   );
 
+  const activeMonthHolidaysList = useMemo(() => {
+    const map = getColombiaHolidaysForMonth(config.year, config.monthNum);
+    return Object.entries(map)
+      .map(([d, name]) => ({ day: Number(d), name }))
+      .sort((a, b) => a.day - b.day);
+  }, [config.year, config.monthNum]);
+
   const [activeTab, setActiveTab] = useState('dashboard');
   const [startDay, setStartDay] = useState(1);
   const [cutoffDay, setCutoffDay] = useState(27);
@@ -386,7 +395,7 @@ export default function App() {
 
   const [weeklyEventText, setWeeklyEventText] = useState('');
   const [weekStartDay, setWeekStartDay] = useState(1);
-  const [weekEndDay, setWeekEndDay] = useState(7);
+  const [weekEndDay, setWeekEndDay] = useState(6);
 
   // Modales y menús móviles
   const [bulkModalOpen, setBulkModalOpen] = useState(false);
@@ -1162,7 +1171,7 @@ export default function App() {
 
     const headers = [
       'Fecha',
-      'Dia',
+      'Dia Semana',
       'Semana',
       'Evento Comercial',
       'Es Activacion',
@@ -1203,7 +1212,7 @@ export default function App() {
       rows.push(
         [
           meta.dateStr,
-          meta.dayName,
+          `"${meta.dayType}"`,
           meta.week,
           `"${meta.event}"`,
           meta.hasActivation ? 'SI' : 'NO',
@@ -1308,7 +1317,8 @@ export default function App() {
     }
     return 'Todos los días';
   };
-  // ============================================================================
+
+// ============================================================================
   // MOTOR DE CÁLCULOS FINANCIEROS, ACTIVACIONES Y RANGO DESDE — HASTA
   // ============================================================================
 
@@ -1469,7 +1479,6 @@ export default function App() {
       };
     });
 
-    // Todos los cálculos visuales y resúmenes respetan el rango Desde — Hasta
     const sliceToCutoffAll = dailyAll.slice(
       effectiveStartDay - 1,
       effectiveCutoffDay
@@ -1777,21 +1786,21 @@ export default function App() {
       })
       .filter((q) => q.daysCount > 0);
 
-    const dayTypeSummary = ['Entre semana', 'Sábado', 'Domingo', 'Festivo'].map(
-      (dt) => {
-        const daysInDt = sliceToCutoff.filter((d) => d.dayType === dt);
-        const ppto = daysInDt.reduce((acc, d) => acc + d.ppto, 0);
-        const sales = daysInDt.reduce((acc, d) => acc + d.sales, 0);
-        return {
-          dayType: dt,
-          count: daysInDt.length,
-          ppto,
-          sales,
-          compliance: ppto > 0 ? (sales / ppto) * 100 : 0,
-          debt: sales - ppto,
-        };
-      }
-    );
+    // Resumen por día de la semana (Lunes, Lunes festivo, Martes, Martes festivo, etc.) al corte
+    const dayTypeSummary = DAY_TYPE_SORT_ORDER.map((dt) => {
+      const daysInDt = sliceToCutoff.filter((d) => d.dayType === dt);
+      const ppto = daysInDt.reduce((acc, d) => acc + d.ppto, 0);
+      const sales = daysInDt.reduce((acc, d) => acc + d.sales, 0);
+      return {
+        dayType: dt,
+        isHoliday: dt.toLowerCase().includes('festivo'),
+        count: daysInDt.length,
+        ppto,
+        sales,
+        compliance: ppto > 0 ? (sales / ppto) * 100 : 0,
+        debt: sales - ppto,
+      };
+    }).filter((item) => item.count > 0);
 
     const totalScopeSalesCutoff = visibleStores.reduce((sum, st) => {
       const rows = records.stores[st.id] || [];
@@ -2317,6 +2326,9 @@ export default function App() {
               storeName: config.storeNames[st.id] || st.name,
               dateStr: meta.dateStr,
               dayName: meta.dayName,
+              dayType: meta.dayType,
+              isHoliday: meta.isHoliday,
+              holidayName: meta.holidayName,
               event: meta.event,
               hasActivation: meta.hasActivation,
               comp,
@@ -2571,7 +2583,7 @@ export default function App() {
               );
               return (
                 <option key={d} value={d}>
-                  {m.dateStr} ({m.dayName})
+                  {m.dateStr} ({m.dayType})
                 </option>
               );
             })}
@@ -2598,7 +2610,7 @@ export default function App() {
               );
               return (
                 <option key={d} value={d}>
-                  {m.dateStr} ({m.dayName})
+                  {m.dateStr} ({m.dayType})
                 </option>
               );
             })}
@@ -3195,7 +3207,7 @@ export default function App() {
                           );
                           return (
                             <option key={d} value={d}>
-                              {m.dateStr} ({m.dayName})
+                              {m.dateStr} ({m.dayType})
                             </option>
                           );
                         })}
@@ -3829,7 +3841,7 @@ export default function App() {
                       );
                       return (
                         <option key={d} value={d}>
-                          {meta.dateStr} ({meta.dayName})
+                          {meta.dateStr} ({meta.dayType})
                         </option>
                       );
                     })}
@@ -4136,7 +4148,7 @@ export default function App() {
                             config.holidays,
                             eventsMap
                           );
-                          return `Día ${m.dateStr} · ${m.event}`;
+                          return `Día ${m.dateStr} (${m.dayType}) · ${m.event}`;
                         }}
                         contentStyle={MODERN_TOOLTIP_STYLE}
                       />
@@ -5697,14 +5709,15 @@ export default function App() {
               </div>
 
               <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
-                <div className="bg-[#0F172A] text-white px-4 py-2.5 font-extrabold text-xs uppercase">
-                  RESUMEN POR TIPO DE DÍA ({dateRangeLabel})
+                <div className="bg-[#0F172A] text-white px-4 py-2.5 font-extrabold text-xs uppercase flex justify-between">
+                  <span>RESUMEN POR DÍA DE LA SEMANA ({dateRangeLabel})</span>
+                  <span className="text-[11px] font-normal text-sky-300 hidden sm:inline">Festivos Colombia</span>
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-xs sm:text-sm border-collapse">
                     <thead>
                       <tr className="bg-slate-100 text-slate-950 font-bold border-b border-slate-200">
-                        <SortTh label="Tipo de Día" sortKey="dayType" sortCfg={dayTypeSort.sortCfg} onSort={dayTypeSort.toggleSort} align="left" />
+                        <SortTh label="Día de la semana" sortKey="dayType" sortCfg={dayTypeSort.sortCfg} onSort={dayTypeSort.toggleSort} align="left" />
                         <SortTh label="Días" sortKey="count" sortCfg={dayTypeSort.sortCfg} onSort={dayTypeSort.toggleSort} align="center" />
                         <SortTh label="Ppto ($)" sortKey="ppto" sortCfg={dayTypeSort.sortCfg} onSort={dayTypeSort.toggleSort} />
                         <SortTh label="Venta ($)" sortKey="sales" sortCfg={dayTypeSort.sortCfg} onSort={dayTypeSort.toggleSort} />
@@ -5713,8 +5726,22 @@ export default function App() {
                     </thead>
                     <tbody className="divide-y divide-slate-200">
                       {dayTypeSort.sortedRows.map((dt, i) => (
-                        <tr key={i} className="hover:bg-slate-50">
-                          <td className="py-2.5 px-3 font-bold text-slate-950 whitespace-nowrap">{dt.dayType}</td>
+                        <tr
+                          key={i}
+                          className={`hover:bg-slate-50 ${
+                            dt.isHoliday ? 'bg-amber-50/60' : ''
+                          }`}
+                        >
+                          <td className="py-2.5 px-3 font-bold text-slate-950 whitespace-nowrap">
+                            {dt.isHoliday ? (
+                              <span className="inline-flex items-center gap-1.5 text-amber-950">
+                                <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
+                                <span>{dt.dayType}</span>
+                              </span>
+                            ) : (
+                              dt.dayType
+                            )}
+                          </td>
                           <td className="py-2.5 px-3 text-center text-slate-950">{dt.count}</td>
                           <td className="py-2.5 px-3 text-right text-slate-950 whitespace-nowrap">{fmtCOP(dt.ppto)}</td>
                           <td className="py-2.5 px-3 text-right font-bold text-slate-950 whitespace-nowrap">{fmtCOP(dt.sales)}</td>
@@ -5845,7 +5872,7 @@ export default function App() {
                 <thead className="sticky top-0 z-10 bg-slate-100 text-slate-950 font-extrabold uppercase border-b border-slate-300 shadow-xs">
                   <tr>
                     <SortTh label="Fecha" sortKey="day" sortCfg={capturaSort.sortCfg} onSort={capturaSort.toggleSort} align="center" />
-                    <SortTh label="Día" sortKey="dayName" sortCfg={capturaSort.sortCfg} onSort={capturaSort.toggleSort} align="center" />
+                    <SortTh label="Día semana" sortKey="dayType" sortCfg={capturaSort.sortCfg} onSort={capturaSort.toggleSort} align="center" />
                     <SortTh label="Sem" sortKey="week" sortCfg={capturaSort.sortCfg} onSort={capturaSort.toggleSort} align="center" />
                     <SortTh label="Activación / Evento" sortKey="event" sortCfg={capturaSort.sortCfg} onSort={capturaSort.toggleSort} align="left" className="min-w-[155px]" />
                     <SortTh label="¿Operó?" sortKey="operated" sortCfg={capturaSort.sortCfg} onSort={capturaSort.toggleSort} align="center" className="bg-sky-50" />
@@ -5879,13 +5906,24 @@ export default function App() {
                     <tr
                       key={d.day}
                       className={`hover:bg-slate-50 ${
-                        !d.operated ? 'opacity-60 bg-slate-100' : ''
+                        !d.operated
+                          ? 'opacity-60 bg-slate-100'
+                          : d.isHoliday
+                          ? 'bg-amber-50/40'
+                          : ''
                       }`}
                     >
                       <td className="py-1.5 px-2 text-center font-bold text-slate-950 whitespace-nowrap">
                         {d.dateStr}
                       </td>
-                      <td className="py-1.5 px-2 text-center text-slate-950">{d.dayName}</td>
+                      <td
+                        className={`py-1.5 px-2 text-center whitespace-nowrap ${
+                          d.isHoliday ? 'font-extrabold text-amber-900' : 'text-slate-950'
+                        }`}
+                        title={d.holidayName || d.dayType}
+                      >
+                        {d.dayType}
+                      </td>
                       <td className="py-1.5 px-2 text-center text-slate-950">{d.week}</td>
                       <td className="py-1.5 px-2 text-slate-950 whitespace-nowrap">
                         <span className="inline-flex items-center gap-1">
@@ -6239,7 +6277,7 @@ export default function App() {
                       );
                       return (
                         <option key={i + 1} value={i + 1}>
-                          {m.shortLabel}
+                          {m.dateStr} ({m.dayType})
                         </option>
                       );
                     })}
@@ -6406,6 +6444,7 @@ export default function App() {
                       <SortTh label="Canal" sortKey="canal" sortCfg={storeDetailSort.sortCfg} onSort={storeDetailSort.toggleSort} align="center" />
                       <SortTh label="Tienda" sortKey="storeName" sortCfg={storeDetailSort.sortCfg} onSort={storeDetailSort.toggleSort} align="left" />
                       <SortTh label="Fecha" sortKey="day" sortCfg={storeDetailSort.sortCfg} onSort={storeDetailSort.toggleSort} align="center" />
+                      <SortTh label="Día semana" sortKey="dayType" sortCfg={storeDetailSort.sortCfg} onSort={storeDetailSort.toggleSort} align="center" />
                       <SortTh label="Evento" sortKey="event" sortCfg={storeDetailSort.sortCfg} onSort={storeDetailSort.toggleSort} align="left" />
                       <SortTh label="Ppto ($)" sortKey="ppto" sortCfg={storeDetailSort.sortCfg} onSort={storeDetailSort.toggleSort} className="bg-sky-50" />
                       <SortTh label="Venta ($)" sortKey="sales" sortCfg={storeDetailSort.sortCfg} onSort={storeDetailSort.toggleSort} className="bg-sky-50" />
@@ -6436,6 +6475,13 @@ export default function App() {
                         </td>
                         <td className="py-1.5 px-2 text-center text-slate-950 whitespace-nowrap">
                           {row.dateStr}
+                        </td>
+                        <td
+                          className={`py-1.5 px-2 text-center whitespace-nowrap ${
+                            row.isHoliday ? 'font-extrabold text-amber-900' : 'text-slate-950'
+                          }`}
+                        >
+                          {row.dayType}
                         </td>
                         <td className="py-1.5 px-2 text-slate-950 whitespace-nowrap">
                           <span className="inline-flex items-center gap-1">
@@ -6743,7 +6789,7 @@ export default function App() {
                   <thead className="sticky top-0 z-10 bg-slate-100 text-slate-950 font-extrabold uppercase border-b border-slate-300">
                     <tr>
                       <SortTh label="Fecha" sortKey="day" sortCfg={dailyLostSort.sortCfg} onSort={dailyLostSort.toggleSort} align="center" />
-                      <SortTh label="Día" sortKey="dayName" sortCfg={dailyLostSort.sortCfg} onSort={dailyLostSort.toggleSort} align="center" />
+                      <SortTh label="Día semana" sortKey="dayType" sortCfg={dailyLostSort.sortCfg} onSort={dailyLostSort.toggleSort} align="center" />
                       <SortTh label="Evento" sortKey="event" sortCfg={dailyLostSort.sortCfg} onSort={dailyLostSort.toggleSort} align="left" />
                       <SortTh label="Venta ($)" sortKey="sales" sortCfg={dailyLostSort.sortCfg} onSort={dailyLostSort.toggleSort} />
                       <SortTh label="Conv. %" sortKey="conversion" sortCfg={dailyLostSort.sortCfg} onSort={dailyLostSort.toggleSort} />
@@ -6759,7 +6805,13 @@ export default function App() {
                     {dailyLostSort.sortedRows.map((d) => (
                       <tr key={d.day} className="hover:bg-slate-50">
                         <td className="py-2 px-3 text-center font-bold text-slate-950 whitespace-nowrap">{d.dateStr}</td>
-                        <td className="py-2 px-2 text-center text-slate-950">{d.dayName}</td>
+                        <td
+                          className={`py-2 px-2 text-center whitespace-nowrap ${
+                            d.isHoliday ? 'font-extrabold text-amber-900' : 'text-slate-950'
+                          }`}
+                        >
+                          {d.dayType}
+                        </td>
                         <td className="py-2 px-2 text-slate-950 whitespace-nowrap">
                           {d.hasActivation && (
                             <span className="mr-1 px-1 py-0.5 rounded bg-teal-100 text-teal-900 text-[9px] font-extrabold">
@@ -6814,7 +6866,7 @@ export default function App() {
         )}
 
         {/* ====================================================================
-            PESTAÑA 6: PARÁMETROS (GERENCIA CLARA, TIENDAS + WHATSAPP Y ACTIVACIONES)
+            PESTAÑA 6: PARÁMETROS (GERENCIA CLARA, TIENDAS + FESTIVOS COLOMBIA)
            ==================================================================== */}
         {activeTab === 'parametros' && (
           <div className="space-y-5 sm:space-y-6">
@@ -6824,7 +6876,7 @@ export default function App() {
                   PARÁMETROS · TIENDAS, WHATSAPP (CLARA Y PDV) Y ACTIVACIONES
                 </h2>
                 <p className="text-[11px] sm:text-xs text-slate-300 mt-0.5">
-                  Configura los números de WhatsApp de tu jefe y de cada tienda, agrega/edita tiendas y gestiona las activaciones semanales (cierre en domingo).
+                  Configura los números de WhatsApp de tu jefe y de cada tienda, edita tiendas y gestiona las activaciones semanales con festivos oficiales de Colombia.
                 </p>
               </div>
 
@@ -7130,7 +7182,7 @@ export default function App() {
                 </div>
               </div>
 
-              {/* COLUMNA DERECHA: CALENDARIO MANUAL DE ACTIVACIONES (SEMANAS CERRANDO EN DOMINGO) */}
+              {/* COLUMNA DERECHA: CALENDARIO MANUAL DE ACTIVACIONES + FESTIVOS COLOMBIA */}
               <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden flex flex-col">
                 <div className="bg-slate-200/80 text-[#0F172A] px-4 py-2.5 font-extrabold text-xs uppercase flex items-center justify-between">
                   <span>
@@ -7139,6 +7191,28 @@ export default function App() {
                   <span className="text-[11px] font-bold text-teal-800">
                     {monthUniqueEvents.activations.length} activación(es)
                   </span>
+                </div>
+
+                {/* RESUMEN DE FESTIVOS OFICIALES DE COLOMBIA DEL MES */}
+                <div className="px-3.5 py-2 bg-amber-50/70 border-b border-amber-200 flex flex-wrap items-center gap-1.5 text-[11px]">
+                  <span className="font-extrabold text-amber-950 uppercase inline-flex items-center gap-1">
+                    <Calendar className="w-3.5 h-3.5 text-amber-700" />
+                    <span>Festivos Colombia ({activeMonthShort} {config.year}):</span>
+                  </span>
+                  {activeMonthHolidaysList.length > 0 ? (
+                    activeMonthHolidaysList.map((h) => (
+                      <span
+                        key={h.day}
+                        className="px-2 py-0.5 rounded-full bg-amber-200/80 text-amber-950 font-bold"
+                      >
+                        {h.day} {activeMonthShort} · {h.name}
+                      </span>
+                    ))
+                  ) : (
+                    <span className="text-slate-700 font-semibold">
+                      Sin festivos oficiales este mes
+                    </span>
+                  )}
                 </div>
 
                 <form
@@ -7243,7 +7317,7 @@ export default function App() {
                     <thead className="sticky top-0 bg-slate-100 font-bold text-slate-950 border-b border-slate-200 z-10">
                       <tr>
                         <SortTh label="Día" sortKey="day" sortCfg={paramsCalendarSort.sortCfg} onSort={paramsCalendarSort.toggleSort} align="center" />
-                        <SortTh label="Tipo" sortKey="dayType" sortCfg={paramsCalendarSort.sortCfg} onSort={paramsCalendarSort.toggleSort} align="center" />
+                        <SortTh label="Día de la semana" sortKey="dayType" sortCfg={paramsCalendarSort.sortCfg} onSort={paramsCalendarSort.toggleSort} align="left" />
                         <SortTh label="Activación / Evento (Manual)" sortKey="event" sortCfg={paramsCalendarSort.sortCfg} onSort={paramsCalendarSort.toggleSort} align="left" />
                         <th className="py-2 px-2 text-center">Clasif.</th>
                       </tr>
@@ -7252,13 +7326,34 @@ export default function App() {
                       {paramsCalendarSort.sortedRows.map((d) => (
                         <tr
                           key={d.day}
-                          className={d.hasActivation ? 'bg-teal-50/35' : 'bg-white'}
+                          className={
+                            d.isHoliday
+                              ? 'bg-amber-50/55'
+                              : d.hasActivation
+                              ? 'bg-teal-50/35'
+                              : 'bg-white'
+                          }
                         >
                           <td className="py-1.5 px-2 text-center font-bold text-slate-950 whitespace-nowrap">
                             {d.shortLabel}
                           </td>
-                          <td className="py-1.5 px-2 text-center text-slate-950 whitespace-nowrap">
-                            {d.dayType}
+                          <td className="py-1.5 px-2 whitespace-nowrap">
+                            {d.isHoliday ? (
+                              <div className="leading-tight">
+                                <span className="inline-block px-2 py-0.5 rounded bg-amber-200/80 text-amber-950 font-extrabold text-[10.5px]">
+                                  {d.dayType}
+                                </span>
+                                {d.holidayName && (
+                                  <div className="text-[10px] text-amber-900 font-semibold mt-0.5">
+                                    {d.holidayName}
+                                  </div>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="font-semibold text-slate-900">
+                                {d.dayType}
+                              </span>
+                            )}
                           </td>
                           <td className="py-1.5 px-2">
                             <input
@@ -7304,3 +7399,4 @@ export default function App() {
     </div>
   );
 }
+
