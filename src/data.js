@@ -113,7 +113,6 @@ export function getEffectiveStores(config) {
   return result;
 }
 
-// Normaliza números de Colombia para enlaces oficiales wa.me
 export function normalizeWhatsAppPhone(rawPhone) {
   const digits = String(rawPhone || '').replace(/\D/g, '');
   if (!digits) return '';
@@ -365,6 +364,68 @@ export function normalizeStoreRecords(
   return base;
 }
 
+// ============================================================================
+// PARSEO INTELIGENTE DE NÚMEROS Y EMPAREJAMIENTO DE TIENDAS DESDE EXCEL
+// ============================================================================
+
+function normalizeTextKey(str) {
+  return String(str || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+function extractCanonicalStoreCode(str) {
+  const m = String(str || '').match(/^\s*(FQ|Q)\s*0*(\d+)/i);
+  if (!m) return null;
+  return `${m[1].toUpperCase()}${parseInt(m[2], 10)}`;
+}
+
+function buildStoreMatcher(storesCatalog, storeNames) {
+  const exactMap = new Map();
+  const codeMap = new Map();
+  const entries = [];
+
+  (storesCatalog || []).forEach((st) => {
+    const customName = String(storeNames?.[st.id] || st.name || '').trim();
+    const idNorm = normalizeTextKey(st.id);
+    const nameNorm = normalizeTextKey(customName);
+
+    if (idNorm) exactMap.set(idNorm, st.id);
+    if (nameNorm) exactMap.set(nameNorm, st.id);
+
+    const codeFromName = extractCanonicalStoreCode(customName);
+    const codeFromId = extractCanonicalStoreCode(st.id);
+
+    // Prioriza el código del nombre personalizado (ej: Q001 llamado Q155)
+    if (codeFromName) codeMap.set(codeFromName, st.id);
+    if (codeFromId && !codeMap.has(codeFromId)) codeMap.set(codeFromId, st.id);
+
+    entries.push({ id: st.id, idNorm, nameNorm });
+  });
+
+  return function matchStore(rawLabel) {
+    const norm = normalizeTextKey(rawLabel);
+    if (!norm) return null;
+    if (/^(total|subtotal|agrupar por)\b/i.test(norm)) return null;
+
+    if (exactMap.has(norm)) return exactMap.get(norm);
+
+    const code = extractCanonicalStoreCode(rawLabel);
+    if (code && codeMap.has(code)) return codeMap.get(code);
+
+    const partial = entries.find(
+      (e) =>
+        (e.nameNorm.length >= 4 &&
+          (norm.includes(e.nameNorm) || e.nameNorm.includes(norm))) ||
+        (e.idNorm.length >= 3 && norm.startsWith(e.idNorm))
+    );
+    return partial ? partial.id : null;
+  };
+}
+
 function parseExcelNumericCell(rawCell) {
   if (rawCell === null || rawCell === undefined) return 0;
   let str = String(rawCell).trim();
@@ -424,15 +485,7 @@ export function parseBulkMatrixFromExcel(
     : ',';
 
   const matrix = lines.map((line) => line.split(delimiter).map((c) => c.trim()));
-
-  const lookupMap = new Map();
-  storesCatalog.forEach((st) => {
-    lookupMap.set(st.id.toLowerCase(), st.id);
-    const customName = (storeNames?.[st.id] || st.name || '')
-      .trim()
-      .toLowerCase();
-    if (customName) lookupMap.set(customName, st.id);
-  });
+  const matchStore = buildStoreMatcher(storesCatalog, storeNames);
 
   const updatesByStore = {};
   const matchedStoresSet = new Set();
@@ -440,21 +493,16 @@ export function parseBulkMatrixFromExcel(
 
   matrix.forEach((row) => {
     if (row.length < 2) return;
-    let storeId = null;
+    let storeId = matchStore(row[0]);
     let startCol = 1;
 
-    const c0 = row[0].toLowerCase();
-    const c1 = (row[1] || '').toLowerCase();
-
-    if (lookupMap.has(c0)) {
-      storeId = lookupMap.get(c0);
-      startCol =
-        row.length > daysCount + 1 &&
-        !Number.isFinite(Number(row[1].replace(/[$. ,]/g, '')))
-          ? 2
-          : 1;
-    } else if (lookupMap.has(c1)) {
-      storeId = lookupMap.get(c1);
+    if (storeId) {
+      const col1Clean = String(row[1] || '').replace(/[$. ,-]/g, '');
+      if (row.length > daysCount + 1 && col1Clean && !/^\d+$/.test(col1Clean)) {
+        startCol = 2;
+      }
+    } else if (row[1]) {
+      storeId = matchStore(row[1]);
       startCol = 2;
     }
 
@@ -477,7 +525,7 @@ export function parseBulkMatrixFromExcel(
     return {
       ok: false,
       error:
-        'No se reconoció ningún código o nombre de tienda en las filas pegadas. Verifica que la primera columna tenga el código (ej. FQ043, FQ100, Q001) o el nombre configurado.',
+        'No se reconoció ningún código o nombre de tienda en las filas pegadas. Verifica que la primera columna tenga el código (ej. FQ043, FQ100, Q155) o el nombre configurado.',
     };
   }
 
@@ -486,6 +534,191 @@ export function parseBulkMatrixFromExcel(
     matchedStores: Array.from(matchedStoresSet),
     updatesByStore,
     totalAmount,
+  };
+}
+
+// ============================================================================
+// PARSEADOR DE INFORME DE VENTAS DIARIO (FORMATO EXCEL 2026 - 24 COLUMNAS)
+// ============================================================================
+
+export function parseDailySalesReportFromExcel(
+  rawText,
+  storesCatalog,
+  storeNames
+) {
+  const cleaned = String(rawText || '').trim();
+  if (!cleaned) {
+    return {
+      ok: false,
+      error:
+        'Abre tu archivo "Informe de ventas diario.xlsx", selecciona la tabla (Ctrl + A), cópiala (Ctrl + C) y pégala aquí.',
+    };
+  }
+
+  const lines = cleaned
+    .split(/\r?\n/)
+    .map((l) => l.trimEnd())
+    .filter((l) => l.trim().length > 0);
+
+  if (lines.length === 0) {
+    return { ok: false, error: 'No se encontraron filas válidas.' };
+  }
+
+  const delimiter = lines[0].includes('\t')
+    ? '\t'
+    : lines[0].includes(';')
+    ? ';'
+    : ',';
+
+  const matrix = lines.map((line) =>
+    line.split(delimiter).map((c) => c.replace(/^"|"$/g, '').trim())
+  );
+
+  // Detectar si la primera fila contiene encabezados del informe
+  const firstRowNorm = matrix[0].map((c) => normalizeTextKey(c));
+  const hasHeader = firstRowNorm.some(
+    (c) =>
+      c.includes('agrupar por') ||
+      c.includes('venta (ano actual)') ||
+      c.includes('unidades ano actual') ||
+      c.includes('facturas (ano actual)')
+  );
+
+  // Índices por defecto según el formato oficial "Informe de ventas diario.xlsx"
+  let colMap = {
+    store: 0,
+    ppto: 1,
+    sales: 2,
+    salesLY: 8,
+    units: 16,
+    unitsLY: 19,
+    tickets: 21,
+    ticketsLY: 22,
+  };
+
+  if (hasHeader) {
+    const findCol = (predicate, fallback) => {
+      const idx = firstRowNorm.findIndex(predicate);
+      return idx >= 0 ? idx : fallback;
+    };
+
+    colMap = {
+      store: findCol((h) => h.includes('agrupar') || h.includes('tienda'), 0),
+      ppto: findCol((h) => h.startsWith('ppto (ano actual)') || h === 'ppto', 1),
+      sales: findCol(
+        (h) =>
+          h === 'venta (ano actual)' ||
+          (h.startsWith('venta') && h.includes('actual') && !h.includes('%')),
+        2
+      ),
+      salesLY: findCol(
+        (h) =>
+          h === 'venta (ano anterior)' ||
+          (h.includes('venta') && h.includes('anterior') && !h.includes('%')),
+        8
+      ),
+      units: findCol(
+        (h) =>
+          h === 'unidades ano actual' ||
+          (h.includes('unidades') &&
+            h.includes('actual') &&
+            !h.includes('ppto') &&
+            !h.includes('cump') &&
+            !h.includes('deuda') &&
+            !h.includes('%')),
+        16
+      ),
+      unitsLY: findCol(
+        (h) =>
+          h.includes('cantidad inventario (ano anterior)') ||
+          (h.includes('unidades') && h.includes('anterior') && !h.includes('%')),
+        19
+      ),
+      tickets: findCol(
+        (h) =>
+          h === 'facturas (ano actual)' ||
+          (h.includes('facturas') && h.includes('actual') && !h.includes('%')),
+        21
+      ),
+      ticketsLY: findCol(
+        (h) =>
+          h === 'facturas (ano anterior)' ||
+          (h.includes('facturas') && h.includes('anterior') && !h.includes('%')),
+        22
+      ),
+    };
+  }
+
+  const matchStore = buildStoreMatcher(storesCatalog, storeNames);
+  const startRow = hasHeader ? 1 : 0;
+
+  const matchedRows = [];
+  const unmatchedLabels = [];
+  const updatesByStore = {};
+
+  for (let r = startRow; r < matrix.length; r++) {
+    const row = matrix[r];
+    if (!row || row.length < 3) continue;
+
+    const rawStoreLabel = String(row[colMap.store] || '').trim();
+    const labelNorm = normalizeTextKey(rawStoreLabel);
+    if (!labelNorm || /^total\b|^subtotal\b/.test(labelNorm)) continue;
+
+    const storeId = matchStore(rawStoreLabel);
+    if (!storeId) {
+      unmatchedLabels.push(rawStoreLabel);
+      continue;
+    }
+
+    const getVal = (colIdx) =>
+      colIdx >= 0 && colIdx < row.length ? parseExcelNumericCell(row[colIdx]) : 0;
+
+    const parsedEntry = {
+      storeId,
+      storeName: storeNames?.[storeId] || rawStoreLabel,
+      rawStoreLabel,
+      ppto: getVal(colMap.ppto),
+      sales: getVal(colMap.sales),
+      units: getVal(colMap.units),
+      tickets: getVal(colMap.tickets),
+      salesLY: getVal(colMap.salesLY),
+      unitsLY: getVal(colMap.unitsLY),
+      ticketsLY: getVal(colMap.ticketsLY),
+    };
+
+    updatesByStore[storeId] = parsedEntry;
+    matchedRows.push(parsedEntry);
+  }
+
+  if (matchedRows.length === 0) {
+    return {
+      ok: false,
+      error:
+        'No se pudo emparejar ninguna tienda del informe con tu catálogo de Parámetros. Verifica que los códigos de tienda (ej. FQ93, FQ043, Q129, Q155) estén creados en Parámetros.',
+      unmatchedLabels,
+    };
+  }
+
+  const totals = matchedRows.reduce(
+    (acc, item) => ({
+      ppto: acc.ppto + item.ppto,
+      sales: acc.sales + item.sales,
+      units: acc.units + item.units,
+      tickets: acc.tickets + item.tickets,
+      salesLY: acc.salesLY + item.salesLY,
+      unitsLY: acc.unitsLY + item.unitsLY,
+      ticketsLY: acc.ticketsLY + item.ticketsLY,
+    }),
+    { ppto: 0, sales: 0, units: 0, tickets: 0, salesLY: 0, unitsLY: 0, ticketsLY: 0 }
+  );
+
+  return {
+    ok: true,
+    matchedRows,
+    matchedStores: matchedRows.map((r) => r.storeId),
+    unmatchedLabels,
+    updatesByStore,
+    totals,
   };
 }
 
