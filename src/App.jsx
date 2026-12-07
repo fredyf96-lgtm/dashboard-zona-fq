@@ -70,6 +70,7 @@ import {
   createEmptyStoreRecords,
   normalizeStoreRecords,
   parseBulkMatrixFromExcel,
+  parseDailySalesReportFromExcel,
   fmtCOP,
   fmtCOPDecimals,
   fmtMillions,
@@ -853,15 +854,42 @@ export default function App() {
   // CARGUE MASIVO DESDE EXCEL
   // ============================================================================
 
+  const [bulkMode, setBulkMode] = useState('daily_report'); // 'daily_report' | 'matrix'
+  const [bulkTargetDay, setBulkTargetDay] = useState(1);
+  const [bulkDailyIncludeLY, setBulkDailyIncludeLY] = useState(true);
+  const [bulkDailyIncludePpto, setBulkDailyIncludePpto] = useState(false);
+
+  useEffect(() => {
+    if (bulkModalOpen) {
+      setBulkTargetDay(effectiveCutoffDay);
+    }
+  }, [bulkModalOpen, effectiveCutoffDay]);
+
   const bulkPreview = useMemo(() => {
-    if (!bulkModalOpen) return null;
+    if (!bulkModalOpen || bulkMode !== 'matrix') return null;
     return parseBulkMatrixFromExcel(
       bulkRawText,
       activeCatalogStores,
       config.storeNames,
       daysCount
     );
-  }, [bulkModalOpen, bulkRawText, activeCatalogStores, config.storeNames, daysCount]);
+  }, [
+    bulkModalOpen,
+    bulkMode,
+    bulkRawText,
+    activeCatalogStores,
+    config.storeNames,
+    daysCount,
+  ]);
+
+  const dailyReportPreview = useMemo(() => {
+    if (!bulkModalOpen || bulkMode !== 'daily_report') return null;
+    return parseDailySalesReportFromExcel(
+      bulkRawText,
+      activeCatalogStores,
+      config.storeNames
+    );
+  }, [bulkModalOpen, bulkMode, bulkRawText, activeCatalogStores, config.storeNames]);
 
   const handleDownloadBulkTemplate = () => {
     const dayHeaders = Array.from({ length: daysCount }, (_, i) => `Dia_${i + 1}`);
@@ -887,6 +915,56 @@ export default function App() {
   };
 
   const handleApplyBulkUpload = () => {
+    if (bulkMode === 'daily_report') {
+      if (!dailyReportPreview?.ok) return;
+      const targetDay = Math.min(Math.max(1, Number(bulkTargetDay) || 1), daysCount);
+
+      setRecords((prev) => {
+        const nextStores = { ...prev.stores };
+        Object.entries(dailyReportPreview.updatesByStore).forEach(
+          ([storeId, entry]) => {
+            const currentArr =
+              nextStores[storeId] ||
+              createEmptyStoreRecords(
+                config.year,
+                config.monthNum,
+                activeCatalogStores
+              ).stores[storeId];
+
+            nextStores[storeId] = currentArr.map((row) => {
+              if (row.day !== targetDay) return row;
+              return {
+                ...row,
+                operated: entry.sales > 0 || entry.tickets > 0 ? true : row.operated,
+                sales: entry.sales,
+                units: entry.units,
+                tickets: entry.tickets,
+                ...(bulkDailyIncludeLY
+                  ? {
+                      salesLY: entry.salesLY,
+                      unitsLY: entry.unitsLY,
+                      ticketsLY: entry.ticketsLY,
+                    }
+                  : {}),
+                ...(bulkDailyIncludePpto ? { ppto: entry.ppto } : {}),
+              };
+            });
+          }
+        );
+        return { ...prev, stores: nextStores };
+      });
+
+      const targetDateTxt = `${String(targetDay).padStart(2, '0')}/${String(
+        config.monthNum
+      ).padStart(2, '0')}/${config.year}`;
+      showToast(
+        `Ventas del ${targetDateTxt} cargadas en ${dailyReportPreview.matchedStores.length} tiendas y sincronizadas en Firebase.`
+      );
+      setBulkModalOpen(false);
+      setBulkRawText('');
+      return;
+    }
+
     if (!bulkPreview?.ok) return;
     setRecords((prev) => {
       const nextStores = { ...prev.stores };
@@ -899,6 +977,9 @@ export default function App() {
           if (daysMap[row.day] !== undefined) {
             return {
               ...row,
+              ...(bulkField === 'sales' && daysMap[row.day] > 0
+                ? { operated: true }
+                : {}),
               [bulkField]: daysMap[row.day],
             };
           }
@@ -910,6 +991,10 @@ export default function App() {
 
     const fieldLabelMap = {
       ppto: 'Presupuesto diario',
+      sales: 'Venta 2026 ($)',
+      units: 'Unidades 2026 (#)',
+      tickets: 'Facturas 2026 (#)',
+      traffic: 'Tráfico 2026 (#)',
       salesLY: 'Venta Año Pasado (LY)',
       unitsLY: 'Unidades Año Pasado (LY)',
       ticketsLY: 'Facturas Año Pasado (LY)',
@@ -922,8 +1007,6 @@ export default function App() {
     setBulkModalOpen(false);
     setBulkRawText('');
   };
-
-  // ============================================================================
   // ACCIONES: SIMULAR, LIMPIAR, EXPORTAR E IMPORTAR
   // ============================================================================
 
@@ -2905,17 +2988,17 @@ export default function App() {
         </div>
       )}
 
-      {/* MODAL DE CARGUE MASIVO DESDE EXCEL */}
+      {/* MODAL DE CARGUE MASIVO DESDE EXCEL (INFORME DIARIO 2026 + MATRIZ MENSUAL) */}
       {bulkModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 backdrop-blur-xs p-3 sm:p-4">
-          <div className="bg-white rounded-2xl max-w-3xl w-full shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[90vh]">
-            <div className="bg-[#0F172A] text-white px-5 py-4 flex items-center justify-between">
+          <div className="bg-white rounded-2xl max-w-4xl w-full shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[92vh]">
+            <div className="bg-[#0F172A] text-white px-5 py-4 flex items-center justify-between gap-2">
               <div>
                 <h3 className="text-sm sm:text-base font-extrabold uppercase tracking-wide">
                   Cargue Masivo desde Excel · {activeMonthName} {config.year} ({daysCount} días)
                 </h3>
                 <p className="text-xs text-slate-300 mt-0.5">
-                  Copia tu tabla en Excel (tiendas en filas × días 1 al {daysCount} en columnas) y pégala abajo.
+                  Pega tu "Informe de ventas diario.xlsx" para cargar Ventas 2026 al instante, o usa la Matriz Mensual para todo el mes.
                 </p>
               </div>
               <button
@@ -2926,82 +3009,280 @@ export default function App() {
               </button>
             </div>
 
+            {/* SELECTOR DE MODO */}
+            <div className="px-5 pt-3.5 pb-2 bg-slate-50 border-b border-slate-200 flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setBulkMode('daily_report');
+                  setBulkRawText('');
+                }}
+                className={`px-3.5 py-2 rounded-xl text-xs font-extrabold transition-all cursor-pointer ${
+                  bulkMode === 'daily_report'
+                    ? 'bg-[#0D9488] text-white shadow-xs'
+                    : 'bg-white text-slate-800 border border-slate-300 hover:bg-slate-100'
+                }`}
+              >
+                1. Informe de Ventas Diario 2026 (Formato Excel)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setBulkMode('matrix');
+                  setBulkRawText('');
+                }}
+                className={`px-3.5 py-2 rounded-xl text-xs font-extrabold transition-all cursor-pointer ${
+                  bulkMode === 'matrix'
+                    ? 'bg-[#0F172A] text-white shadow-xs'
+                    : 'bg-white text-slate-800 border border-slate-300 hover:bg-slate-100'
+                }`}
+              >
+                2. Matriz Mensual (Tiendas × Días 1 al {daysCount})
+              </button>
+            </div>
+
             <div className="p-5 space-y-4 overflow-y-auto">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
-                <div>
-                  <label className="block text-xs font-extrabold text-slate-950 mb-1">
-                    ¿Qué base vas a cargar para {activeMonthName} {config.year}?
-                  </label>
-                  <select
-                    value={bulkField}
-                    onChange={(e) => setBulkField(e.target.value)}
-                    className="w-full px-3 py-2 bg-sky-50 border border-sky-200 rounded-lg text-xs sm:text-sm font-extrabold text-slate-950"
-                  >
-                    <option value="ppto">1. Presupuesto Diario del Mes ($)</option>
-                    <option value="salesLY">2. Venta Año Pasado LY ($)</option>
-                    <option value="unitsLY">3. Unidades Año Pasado LY (#)</option>
-                    <option value="ticketsLY">4. Facturas Año Pasado LY (#)</option>
-                    <option value="trafficLY">5. Tráfico Año Pasado LY (# · Solo Q)</option>
-                  </select>
-                </div>
-
-                <div className="flex justify-start sm:justify-end">
-                  <button
-                    type="button"
-                    onClick={handleDownloadBulkTemplate}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-950 border border-slate-300 cursor-pointer"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    <span>Descargar Plantilla Excel ({daysCount} días)</span>
-                  </button>
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-950 mb-1">
-                  Pega aquí las celdas copiadas desde Excel (`Ctrl + V`):
-                </label>
-                <textarea
-                  rows={8}
-                  value={bulkRawText}
-                  onChange={(e) => setBulkRawText(e.target.value)}
-                  placeholder={`Ejemplo:\nFQ043\t3.450.000\t3.820.000\t2.950.000...\nQ001\t4.600.000\t4.350.000\t3.780.000...`}
-                  className="w-full p-3 bg-slate-50 border border-slate-300 rounded-xl text-xs font-mono text-slate-950 focus:outline-none focus:ring-2 focus:ring-[#0284C7]"
-                />
-              </div>
-
-              {bulkRawText.trim().length > 0 && bulkPreview && (
-                <div
-                  className={`p-3.5 rounded-xl border text-xs ${
-                    bulkPreview.ok
-                      ? 'bg-emerald-50 border-emerald-200 text-slate-950'
-                      : 'bg-rose-50 border-rose-200 text-[#E11D48]'
-                  }`}
-                >
-                  {bulkPreview.ok ? (
-                    <div className="space-y-1.5">
-                      <div className="font-extrabold text-[#059669] flex items-center gap-1.5">
-                        <CheckCircle2 className="w-4 h-4" />
-                        <span>
-                          Lectura exitosa: {bulkPreview.matchedStores.length} tiendas reconocidas
-                        </span>
-                      </div>
-                      <div className="font-semibold text-slate-950">
-                        Total acumulado detectado:{' '}
-                        <strong>
-                          {bulkField === 'ppto' || bulkField === 'salesLY'
-                            ? fmtCOP(bulkPreview.totalAmount)
-                            : fmtInt(bulkPreview.totalAmount)}
-                        </strong>
-                      </div>
-                      <div className="text-[11px] text-slate-700">
-                        Tiendas: {bulkPreview.matchedStores.join(', ')}
-                      </div>
+              {bulkMode === 'daily_report' ? (
+                <>
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end bg-teal-50/50 border border-teal-200 rounded-xl p-3.5">
+                    <div className="sm:col-span-4">
+                      <label className="block text-xs font-extrabold text-slate-950 mb-1">
+                        ¿A qué día de {activeMonthName} {config.year} corresponde el informe?
+                      </label>
+                      <select
+                        value={bulkTargetDay}
+                        onChange={(e) => setBulkTargetDay(Number(e.target.value))}
+                        className="w-full px-3 py-2 bg-white border border-teal-300 rounded-lg text-xs sm:text-sm font-extrabold text-slate-950 cursor-pointer"
+                      >
+                        {Array.from({ length: daysCount }, (_, i) => {
+                          const d = i + 1;
+                          const m = getDayMetadata(
+                            d,
+                            config.year,
+                            config.monthNum,
+                            config.holidays,
+                            eventsMap
+                          );
+                          return (
+                            <option key={d} value={d}>
+                              {m.dateStr} ({m.dayName})
+                            </option>
+                          );
+                        })}
+                      </select>
                     </div>
-                  ) : (
-                    <div className="font-bold">{bulkPreview.error}</div>
+
+                    <div className="sm:col-span-8 flex flex-col gap-1.5 text-xs font-semibold text-slate-900">
+                      <div className="text-[11px] font-extrabold text-teal-900 uppercase">
+                        Se cargan automático: Venta 2026 + Unidades 2026 + Facturas 2026
+                      </div>
+                      <label className="inline-flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={bulkDailyIncludeLY}
+                          onChange={(e) => setBulkDailyIncludeLY(e.target.checked)}
+                          className="rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+                        />
+                        <span>
+                          Incluir también <strong>Año Anterior (Venta LY, Unidades LY y Facturas LY)</strong> del mismo informe
+                        </span>
+                      </label>
+                      <label className="inline-flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={bulkDailyIncludePpto}
+                          onChange={(e) => setBulkDailyIncludePpto(e.target.checked)}
+                          className="rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+                        />
+                        <span>
+                          Sobrescribir también <strong>Ppto del día</strong> con la columna "Ppto (Año actual)"
+                        </span>
+                      </label>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-950 mb-1">
+                      Abre tu archivo "Informe de ventas diario.xlsx" → selecciona todo (`Ctrl + A`) → copia (`Ctrl + C`) → pega aquí (`Ctrl + V`):
+                    </label>
+                    <textarea
+                      rows={6}
+                      value={bulkRawText}
+                      onChange={(e) => setBulkRawText(e.target.value)}
+                      placeholder={`Pega aquí las filas de tu Excel (con o sin encabezado):\nFQ93 - Sogamoso - Boyacá\t17743300\t15303867\t...\nQ155 - Bogota - CC Outlet las Americas\t35791339\t45728785\t...`}
+                      className="w-full p-3 bg-slate-50 border border-slate-300 rounded-xl text-xs font-mono text-slate-950 focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
+                    />
+                  </div>
+
+                  {bulkRawText.trim().length > 0 && dailyReportPreview && (
+                    <div
+                      className={`p-3.5 rounded-xl border text-xs space-y-3 ${
+                        dailyReportPreview.ok
+                          ? 'bg-emerald-50/70 border-emerald-200 text-slate-950'
+                          : 'bg-rose-50 border-rose-200 text-[#E11D48]'
+                      }`}
+                    >
+                      {dailyReportPreview.ok ? (
+                        <>
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="font-extrabold text-[#059669] flex items-center gap-1.5">
+                              <CheckCircle2 className="w-4 h-4" />
+                              <span>
+                                Lectura exitosa: {dailyReportPreview.matchedRows.length} tiendas reconocidas para el día{' '}
+                                {String(bulkTargetDay).padStart(2, '0')}/
+                                {String(config.monthNum).padStart(2, '0')}/{config.year}
+                              </span>
+                            </div>
+                            <div className="text-[11px] font-extrabold text-slate-950">
+                              Venta 2026: {fmtCOP(dailyReportPreview.totals.sales)} · Unds:{' '}
+                              {fmtInt(dailyReportPreview.totals.units)} · Fact:{' '}
+                              {fmtInt(dailyReportPreview.totals.tickets)}
+                            </div>
+                          </div>
+
+                          <div className="overflow-x-auto max-h-48 rounded-lg border border-emerald-200 bg-white">
+                            <table className="w-full text-[11px] border-collapse">
+                              <thead className="sticky top-0 bg-slate-100 text-slate-950 font-extrabold border-b border-slate-200">
+                                <tr>
+                                  <th className="py-1.5 px-2 text-left">Tienda (App)</th>
+                                  <th className="py-1.5 px-2 text-right">Venta 2026</th>
+                                  <th className="py-1.5 px-2 text-right">Unds</th>
+                                  <th className="py-1.5 px-2 text-right">Fact.</th>
+                                  {bulkDailyIncludeLY && (
+                                    <th className="py-1.5 px-2 text-right">Venta LY</th>
+                                  )}
+                                  {bulkDailyIncludePpto && (
+                                    <th className="py-1.5 px-2 text-right">Ppto</th>
+                                  )}
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-slate-100">
+                                {dailyReportPreview.matchedRows.map((row) => (
+                                  <tr key={row.storeId}>
+                                    <td className="py-1 px-2 font-bold text-slate-950 whitespace-nowrap">
+                                      {row.storeName}
+                                    </td>
+                                    <td className="py-1 px-2 text-right font-extrabold text-slate-950 whitespace-nowrap">
+                                      {fmtCOP(row.sales)}
+                                    </td>
+                                    <td className="py-1 px-2 text-right text-slate-950">
+                                      {fmtInt(row.units)}
+                                    </td>
+                                    <td className="py-1 px-2 text-right text-slate-950">
+                                      {fmtInt(row.tickets)}
+                                    </td>
+                                    {bulkDailyIncludeLY && (
+                                      <td className="py-1 px-2 text-right text-slate-700 whitespace-nowrap">
+                                        {fmtCOP(row.salesLY)}
+                                      </td>
+                                    )}
+                                    {bulkDailyIncludePpto && (
+                                      <td className="py-1 px-2 text-right text-slate-700 whitespace-nowrap">
+                                        {fmtCOP(row.ppto)}
+                                      </td>
+                                    )}
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+
+                          {dailyReportPreview.unmatchedLabels?.length > 0 && (
+                            <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-300 text-amber-950 text-[11px]">
+                              <strong>No emparejadas ({dailyReportPreview.unmatchedLabels.length}):</strong>{' '}
+                              {dailyReportPreview.unmatchedLabels.join(', ')}. Verifica que su código exista en Parámetros.
+                            </div>
+                          )}
+                        </>
+                      ) : (
+                        <div className="font-bold">{dailyReportPreview.error}</div>
+                      )}
+                    </div>
                   )}
-                </div>
+                </>
+              ) : (
+                <>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+                    <div>
+                      <label className="block text-xs font-extrabold text-slate-950 mb-1">
+                        ¿Qué base mensual vas a cargar para {activeMonthName} {config.year}?
+                      </label>
+                      <select
+                        value={bulkField}
+                        onChange={(e) => setBulkField(e.target.value)}
+                        className="w-full px-3 py-2 bg-sky-50 border border-sky-200 rounded-lg text-xs sm:text-sm font-extrabold text-slate-950"
+                      >
+                        <option value="ppto">1. Presupuesto Diario del Mes ($)</option>
+                        <option value="sales">2. Ventas 2026 ($)</option>
+                        <option value="units">3. Unidades 2026 (#)</option>
+                        <option value="tickets">4. Facturas 2026 (#)</option>
+                        <option value="traffic">5. Tráfico 2026 (# · Solo Q)</option>
+                        <option value="salesLY">6. Venta Año Pasado LY ($)</option>
+                        <option value="unitsLY">7. Unidades Año Pasado LY (#)</option>
+                        <option value="ticketsLY">8. Facturas Año Pasado LY (#)</option>
+                        <option value="trafficLY">9. Tráfico Año Pasado LY (# · Solo Q)</option>
+                      </select>
+                    </div>
+
+                    <div className="flex justify-start sm:justify-end">
+                      <button
+                        type="button"
+                        onClick={handleDownloadBulkTemplate}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-950 border border-slate-300 cursor-pointer"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Descargar Plantilla Excel ({daysCount} días)</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-950 mb-1">
+                      Pega aquí las celdas copiadas desde Excel (`Ctrl + V`):
+                    </label>
+                    <textarea
+                      rows={8}
+                      value={bulkRawText}
+                      onChange={(e) => setBulkRawText(e.target.value)}
+                      placeholder={`Ejemplo:\nFQ043\t3.450.000\t3.820.000\t2.950.000...\nQ155\t4.600.000\t4.350.000\t3.780.000...`}
+                      className="w-full p-3 bg-slate-50 border border-slate-300 rounded-xl text-xs font-mono text-slate-950 focus:outline-none focus:ring-2 focus:ring-[#0284C7]"
+                    />
+                  </div>
+
+                  {bulkRawText.trim().length > 0 && bulkPreview && (
+                    <div
+                      className={`p-3.5 rounded-xl border text-xs ${
+                        bulkPreview.ok
+                          ? 'bg-emerald-50 border-emerald-200 text-slate-950'
+                          : 'bg-rose-50 border-rose-200 text-[#E11D48]'
+                      }`}
+                    >
+                      {bulkPreview.ok ? (
+                        <div className="space-y-1.5">
+                          <div className="font-extrabold text-[#059669] flex items-center gap-1.5">
+                            <CheckCircle2 className="w-4 h-4" />
+                            <span>
+                              Lectura exitosa: {bulkPreview.matchedStores.length} tiendas reconocidas
+                            </span>
+                          </div>
+                          <div className="font-semibold text-slate-950">
+                            Total acumulado detectado:{' '}
+                            <strong>
+                              {['ppto', 'sales', 'salesLY'].includes(bulkField)
+                                ? fmtCOP(bulkPreview.totalAmount)
+                                : fmtInt(bulkPreview.totalAmount)}
+                            </strong>
+                          </div>
+                          <div className="text-[11px] text-slate-700">
+                            Tiendas: {bulkPreview.matchedStores.join(', ')}
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="font-bold">{bulkPreview.error}</div>
+                      )}
+                    </div>
+                  )}
+                </>
               )}
             </div>
 
@@ -3015,17 +3296,26 @@ export default function App() {
               </button>
               <button
                 type="button"
-                disabled={!bulkPreview?.ok}
+                disabled={
+                  bulkMode === 'daily_report'
+                    ? !dailyReportPreview?.ok
+                    : !bulkPreview?.ok
+                }
                 onClick={handleApplyBulkUpload}
-                className="px-4 py-2 text-xs font-extrabold text-white bg-[#0284C7] hover:bg-sky-700 disabled:opacity-40 rounded-xl shadow-xs cursor-pointer"
+                className="px-4 py-2 text-xs font-extrabold text-white bg-[#0D9488] hover:bg-teal-700 disabled:opacity-40 rounded-xl shadow-xs cursor-pointer"
               >
-                Aplicar a la base de {activeMonthName} {config.year}
+                {bulkMode === 'daily_report'
+                  ? `Cargar Ventas del ${String(bulkTargetDay).padStart(
+                      2,
+                      '0'
+                    )}/${String(config.monthNum).padStart(2, '0')}/${config.year}`
+                  : `Aplicar a la base de ${activeMonthName} ${config.year}`}
               </button>
             </div>
           </div>
         </div>
       )}
-
+      
       {/* ======================================================================
           BARRA SUPERIOR COMPACTA EN CELULAR Y COMPLETA EN PC
          ====================================================================== */}
