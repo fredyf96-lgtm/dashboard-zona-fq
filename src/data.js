@@ -22,18 +22,18 @@ export const CANAL_LABELS = {
 };
 
 export const STORES_CATALOG = [
-  { id: 'FQ043', canal: 'FQ', name: 'FQ043' },
-  { id: 'FQ044', canal: 'FQ', name: 'FQ044' },
-  { id: 'FQ045', canal: 'FQ', name: 'FQ045' },
-  { id: 'FQ046', canal: 'FQ', name: 'FQ046' },
-  { id: 'FQ047', canal: 'FQ', name: 'FQ047' },
-  { id: 'FQ048', canal: 'FQ', name: 'FQ048' },
-  { id: 'FQ049', canal: 'FQ', name: 'FQ049' },
-  { id: 'FQ050', canal: 'FQ', name: 'FQ050' },
-  { id: 'FQ051', canal: 'FQ', name: 'FQ051' },
-  { id: 'FQ100', canal: 'FQ', name: 'FQ100' },
-  { id: 'Q001', canal: 'Q', name: 'Q155' },
-  { id: 'Q002', canal: 'Q', name: 'Q129' },
+  { id: 'FQ043', canal: 'FQ', name: 'FQ043', phone: '' },
+  { id: 'FQ044', canal: 'FQ', name: 'FQ044', phone: '' },
+  { id: 'FQ045', canal: 'FQ', name: 'FQ045', phone: '' },
+  { id: 'FQ046', canal: 'FQ', name: 'FQ046', phone: '' },
+  { id: 'FQ047', canal: 'FQ', name: 'FQ047', phone: '' },
+  { id: 'FQ048', canal: 'FQ', name: 'FQ048', phone: '' },
+  { id: 'FQ049', canal: 'FQ', name: 'FQ049', phone: '' },
+  { id: 'FQ050', canal: 'FQ', name: 'FQ050', phone: '' },
+  { id: 'FQ051', canal: 'FQ', name: 'FQ051', phone: '' },
+  { id: 'FQ100', canal: 'FQ', name: 'FQ100', phone: '' },
+  { id: 'Q001', canal: 'Q', name: 'Q155', phone: '' },
+  { id: 'Q002', canal: 'Q', name: 'Q129', phone: '' },
 ];
 
 const DEFAULT_STORE_NAMES = Object.fromEntries(
@@ -44,6 +44,10 @@ const DEFAULT_STORE_CANALS = Object.fromEntries(
   STORES_CATALOG.map((s) => [s.id, s.canal])
 );
 
+const DEFAULT_STORE_PHONES = Object.fromEntries(
+  STORES_CATALOG.map((s) => [s.id, s.phone || ''])
+);
+
 export const INITIAL_CONFIG = {
   year: 2026,
   monthNum: 11,
@@ -51,6 +55,8 @@ export const INITIAL_CONFIG = {
   zoneName: 'Zona Comercial FQ + Q',
   channel: 'Franquicias & Tiendas Propias',
   leader: 'Fabian Florez',
+  managerName: 'Clara',
+  managerPhone: '',
   targetConversion: 20.0,
   targetAPF: 2.0,
   targetPPF: 200000,
@@ -58,6 +64,7 @@ export const INITIAL_CONFIG = {
   storesList: STORES_CATALOG.map((s) => ({ ...s })),
   storeNames: DEFAULT_STORE_NAMES,
   storeCanals: DEFAULT_STORE_CANALS,
+  storePhones: DEFAULT_STORE_PHONES,
 };
 
 export function getEffectiveStores(config) {
@@ -69,7 +76,8 @@ export function getEffectiveStores(config) {
         st.canal ||
         (id.toUpperCase().startsWith('FQ') ? 'FQ' : 'Q');
       const name = config.storeNames?.[id] || st.name || id;
-      return { id, canal, name };
+      const phone = String(config.storePhones?.[id] ?? st.phone ?? '').trim();
+      return { id, canal, name, phone };
     });
   }
 
@@ -82,6 +90,7 @@ export function getEffectiveStores(config) {
       id: st.id,
       canal: config?.storeCanals?.[st.id] || st.canal,
       name: config?.storeNames?.[st.id] || st.name,
+      phone: String(config?.storePhones?.[st.id] ?? st.phone ?? '').trim(),
     });
   });
 
@@ -95,12 +104,35 @@ export function getEffectiveStores(config) {
             config?.storeCanals?.[id] ||
             (id.toUpperCase().startsWith('FQ') ? 'FQ' : 'Q'),
           name: name || id,
+          phone: String(config?.storePhones?.[id] || '').trim(),
         });
       }
     });
   }
 
   return result;
+}
+
+// Normaliza números de Colombia para enlaces oficiales wa.me
+export function normalizeWhatsAppPhone(rawPhone) {
+  const digits = String(rawPhone || '').replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.length === 10 && digits.startsWith('3')) {
+    return `57${digits}`;
+  }
+  if (digits.length === 12 && digits.startsWith('57')) {
+    return digits;
+  }
+  return digits;
+}
+
+export function buildWhatsAppUrl(rawPhone, messageText) {
+  const normalized = normalizeWhatsAppPhone(rawPhone);
+  const encoded = encodeURIComponent(messageText || '');
+  if (normalized) {
+    return `https://wa.me/${normalized}?text=${encoded}`;
+  }
+  return `https://wa.me/?text=${encoded}`;
 }
 
 export function getDaysInMonth(year, monthNum) {
@@ -155,7 +187,6 @@ export function getWeekDefinitions(daysCount = 30) {
   }));
 }
 
-// Sugerencias rápidas para el calendario manual
 export const EVENT_ORDER = [
   'Día Regular',
   'Fin de Semana',
@@ -165,7 +196,6 @@ export const EVENT_ORDER = [
   'Cierre de Mes',
 ];
 
-// Días considerados base (sin activación comercial). Cualquier otro texto escrito manualmente cuenta como ACTIVACIÓN.
 export const BASE_NON_ACTIVATION_EVENTS = [
   'Día Regular',
   'Fin de Semana',
