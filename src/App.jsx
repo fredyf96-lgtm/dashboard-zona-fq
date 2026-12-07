@@ -26,6 +26,11 @@ import {
   Plus,
   Trash2,
   Zap,
+  MessageCircle,
+  Send,
+  Phone,
+  MoreVertical,
+  UserCheck,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -48,6 +53,8 @@ import {
   CANAL_LABELS,
   STORES_CATALOG,
   getEffectiveStores,
+  normalizeWhatsAppPhone,
+  buildWhatsAppUrl,
   getDaysInMonth,
   getPeriodKey,
   getMonthLabel,
@@ -83,14 +90,65 @@ service cloud.firestore {
 }`;
 
 // ============================================================================
-// UTILIDADES DE COLOR ESTRICTO Y ORDENAMIENTO DE TABLAS
+// UTILIDADES RESPONSIVAS, COLOR ESTRICTO, GRÁFICOS Y ORDENAMIENTO DE TABLAS
 // ============================================================================
+
+function useIsMobile(breakpoint = 768) {
+  const [isMobile, setIsMobile] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth < breakpoint : false
+  );
+
+  useEffect(() => {
+    const onResize = () => setIsMobile(window.innerWidth < breakpoint);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, [breakpoint]);
+
+  return isMobile;
+}
 
 function getSignedTextColor(val) {
   const n = Number(val) || 0;
   if (n < -0.0001) return 'text-[#E11D48]';
   if (n > 0.0001) return 'text-[#059669]';
   return 'text-slate-950';
+}
+
+function getSignedDomain(values, minPad = 15) {
+  const nums = (values || []).map((v) => Number(v) || 0);
+  const minVal = Math.min(0, ...nums);
+  const maxVal = Math.max(0, ...nums);
+  const span = Math.max(maxVal - minVal, minPad);
+  const left = minVal < 0 ? Math.floor(minVal - span * 0.42) : 0;
+  const right = maxVal > 0 ? Math.ceil(maxVal + span * 0.38) : Math.ceil(minPad * 0.5);
+  return [left, right];
+}
+
+function createSignedBarLabelRenderer(suffix = '%', decimals = 1, isMobile = false) {
+  return function SignedBarLabel(props) {
+    const { x = 0, y = 0, width = 0, height = 0, value } = props;
+    const n = Number(value) || 0;
+    const leftEdge = Math.min(x, x + width);
+    const rightEdge = Math.max(x, x + width);
+    const isNeg = n < -0.0001;
+    const textX = isNeg ? leftEdge - 5 : rightEdge + 5;
+    const textAnchor = isNeg ? 'end' : 'start';
+    const sign = n > 0.0001 ? '+' : '';
+    const formatted = `${sign}${n.toFixed(decimals)}${suffix}`;
+    return (
+      <text
+        x={textX}
+        y={y + height / 2}
+        dy={4}
+        textAnchor={textAnchor}
+        fill={isNeg ? '#E11D48' : n > 0.0001 ? '#059669' : '#09090B'}
+        fontSize={isMobile ? 9.5 : 11}
+        fontWeight={800}
+      >
+        {formatted}
+      </text>
+    );
+  };
 }
 
 function useSortableRows(rows, defaultKey = null, defaultDir = 'asc') {
@@ -177,13 +235,15 @@ const MODERN_TOOLTIP_STYLE = {
   backgroundColor: 'rgba(255, 255, 255, 0.98)',
   borderRadius: '12px',
   border: '1px solid #E2E8F0',
-  boxShadow: '0 10px 25px -5px rgba(15, 23, 42, 0.12)',
+  boxShadow: '0 10px 25px -5px rgba(15, 23, 42, 0.14)',
   fontSize: '12px',
   fontWeight: 600,
   color: '#09090B',
 };
 
 export default function App() {
+  const isMobile = useIsMobile(768);
+
   const [config, setConfig] = useState(() => {
     try {
       const savedGlobal = JSON.parse(
@@ -197,15 +257,18 @@ export default function App() {
         const effStores = getEffectiveStores(merged);
         const sNames = {};
         const sCanals = {};
+        const sPhones = {};
         effStores.forEach((s) => {
           sNames[s.id] = s.name;
           sCanals[s.id] = s.canal;
+          sPhones[s.id] = s.phone || '';
         });
         return {
           ...merged,
           storesList: effStores,
           storeNames: sNames,
           storeCanals: sCanals,
+          storePhones: sPhones,
         };
       }
     } catch (e) {}
@@ -286,9 +349,9 @@ export default function App() {
 
   const [activeTab, setActiveTab] = useState('dashboard');
   const [cutoffDay, setCutoffDay] = useState(27);
-  const [canalFilter, setCanalFilter] = useState('ALL'); // 'ALL' | 'FQ' | 'Q'
+  const [canalFilter, setCanalFilter] = useState('ALL');
   const [storeFilter, setStoreFilter] = useState('ALL');
-  const [activationFilter, setActivationFilter] = useState('ALL'); // 'ALL' | 'WITH_ACT' | 'WITHOUT_ACT' | 'EVENT:...'
+  const [activationFilter, setActivationFilter] = useState('ALL');
   const [capturaStore, setCapturaStore] = useState(
     () => activeCatalogStores[0]?.id || 'FQ043'
   );
@@ -314,6 +377,7 @@ export default function App() {
   const [newStoreCanal, setNewStoreCanal] = useState('Q');
   const [newStoreCode, setNewStoreCode] = useState('');
   const [newStoreName, setNewStoreName] = useState('');
+  const [newStorePhone, setNewStorePhone] = useState('');
   const [codeDrafts, setCodeDrafts] = useState({});
   const [hasUnsavedParams, setHasUnsavedParams] = useState(false);
 
@@ -321,14 +385,18 @@ export default function App() {
   const [weekStartDay, setWeekStartDay] = useState(1);
   const [weekEndDay, setWeekEndDay] = useState(7);
 
-  // Modal de Cargue Masivo desde Excel
+  // Modales y menús móviles
   const [bulkModalOpen, setBulkModalOpen] = useState(false);
   const [bulkField, setBulkField] = useState('ppto');
   const [bulkRawText, setBulkRawText] = useState('');
 
+  const [whatsappModalOpen, setWhatsappModalOpen] = useState(false);
+  const [sentWhatsAppIds, setSentWhatsAppIds] = useState({});
+  const [copiedKey, setCopiedKey] = useState(null);
+  const [mobileActionsOpen, setMobileActionsOpen] = useState(false);
+
   const [toast, setToast] = useState(null);
   const [confirmModal, setConfirmModal] = useState(null);
-  const [copiedWhatsApp, setCopiedWhatsApp] = useState(false);
   const [copiedRules, setCopiedRules] = useState(false);
   const fileInputRef = useRef(null);
 
@@ -347,7 +415,6 @@ export default function App() {
     });
   }, [activeCatalogStores, canalFilter, config.storeCanals]);
 
-  // Eventos únicos detectados en el mes (alimentan los filtros de todas las hojas)
   const monthUniqueEvents = useMemo(
     () =>
       getMonthUniqueEvents(
@@ -359,7 +426,6 @@ export default function App() {
     [config.year, config.monthNum, config.holidays, eventsMap]
   );
 
-  // Sugerencias combinadas (base + cualquier activación que hayas escrito en el mes)
   const eventSuggestions = useMemo(() => {
     const set = new Set([
       ...EVENT_ORDER,
@@ -369,7 +435,6 @@ export default function App() {
     return Array.from(set);
   }, [monthUniqueEvents]);
 
-  // Si se eliminó un evento que estaba seleccionado en el filtro, volver a 'ALL'
   useEffect(() => {
     if (activationFilter.startsWith('EVENT:')) {
       const target = activationFilter.slice(6).trim().toLowerCase();
@@ -488,13 +553,14 @@ export default function App() {
   };
 
   // ============================================================================
-  // GESTIÓN DE TIENDAS EN PARÁMETROS (AGREGAR, MODIFICAR, QUITAR Y GUARDAR)
+  // GESTIÓN DE TIENDAS Y TELÉFONOS WHATSAPP EN PARÁMETROS
   // ============================================================================
 
   const handleAddStore = (e) => {
     e.preventDefault();
     const cleanCode = newStoreCode.trim().toUpperCase().replace(/\s+/g, '');
     const cleanName = (newStoreName.trim() || cleanCode).trim();
+    const cleanPhone = newStorePhone.trim();
 
     if (!cleanCode) {
       showToast('Escribe un código para la tienda (ej. Q003 o FQ052).');
@@ -512,17 +578,15 @@ export default function App() {
 
     const updatedStoresList = [
       ...activeCatalogStores,
-      { id: cleanCode, canal: newStoreCanal, name: cleanName },
+      { id: cleanCode, canal: newStoreCanal, name: cleanName, phone: cleanPhone },
     ];
-
-    const updatedNames = { ...config.storeNames, [cleanCode]: cleanName };
-    const updatedCanals = { ...config.storeCanals, [cleanCode]: newStoreCanal };
 
     setConfig((prev) => ({
       ...prev,
       storesList: updatedStoresList,
-      storeNames: updatedNames,
-      storeCanals: updatedCanals,
+      storeNames: { ...prev.storeNames, [cleanCode]: cleanName },
+      storeCanals: { ...prev.storeCanals, [cleanCode]: newStoreCanal },
+      storePhones: { ...(prev.storePhones || {}), [cleanCode]: cleanPhone },
     }));
 
     setRecords((prev) => {
@@ -551,6 +615,7 @@ export default function App() {
 
     setNewStoreCode('');
     setNewStoreName('');
+    setNewStorePhone('');
     setHasUnsavedParams(true);
     showToast(
       `Tienda [${newStoreCanal}] ${cleanName} agregada. Pulsa "Guardar cambios" para confirmar.`
@@ -565,7 +630,7 @@ export default function App() {
     const storeLabel = config.storeNames?.[storeId] || storeId;
     setConfirmModal({
       title: `Quitar tienda ${storeLabel} (${storeId})`,
-      message: `Se quitará la tienda "${storeLabel}" (${storeId}) del listado de la zona. Podrás volver a agregarla más adelante si lo necesitas.`,
+      message: `Se quitará la tienda "${storeLabel}" (${storeId}) del listado de la zona.`,
       confirmText: 'Quitar tienda',
       type: 'danger',
       onConfirm: () => {
@@ -574,14 +639,17 @@ export default function App() {
         );
         const updatedNames = { ...config.storeNames };
         const updatedCanals = { ...config.storeCanals };
+        const updatedPhones = { ...(config.storePhones || {}) };
         delete updatedNames[storeId];
         delete updatedCanals[storeId];
+        delete updatedPhones[storeId];
 
         setConfig((prev) => ({
           ...prev,
           storesList: updatedStoresList,
           storeNames: updatedNames,
           storeCanals: updatedCanals,
+          storePhones: updatedPhones,
         }));
 
         setRecords((prev) => {
@@ -629,6 +697,21 @@ export default function App() {
     setHasUnsavedParams(true);
   };
 
+  const handleUpdateStorePhone = (storeId, newPhone) => {
+    const updatedStoresList = activeCatalogStores.map((s) =>
+      s.id === storeId ? { ...s, phone: newPhone } : s
+    );
+    setConfig((prev) => ({
+      ...prev,
+      storesList: updatedStoresList,
+      storePhones: {
+        ...(prev.storePhones || {}),
+        [storeId]: newPhone,
+      },
+    }));
+    setHasUnsavedParams(true);
+  };
+
   const handleCommitStoreCodeRename = (oldId) => {
     const draft = codeDrafts[oldId];
     if (draft === undefined) return;
@@ -653,6 +736,7 @@ export default function App() {
 
     const currentName = config.storeNames?.[oldId] || oldId;
     const currentCanal = config.storeCanals?.[oldId] || 'Q';
+    const currentPhone = config.storePhones?.[oldId] || '';
     const nextName =
       currentName.toUpperCase() === oldId.toUpperCase()
         ? cleanNewId
@@ -660,22 +744,26 @@ export default function App() {
 
     const updatedStoresList = activeCatalogStores.map((s) =>
       s.id === oldId
-        ? { id: cleanNewId, canal: currentCanal, name: nextName }
+        ? { id: cleanNewId, canal: currentCanal, name: nextName, phone: currentPhone }
         : s
     );
 
     const updatedNames = { ...config.storeNames };
     const updatedCanals = { ...config.storeCanals };
+    const updatedPhones = { ...(config.storePhones || {}) };
     delete updatedNames[oldId];
     delete updatedCanals[oldId];
+    delete updatedPhones[oldId];
     updatedNames[cleanNewId] = nextName;
     updatedCanals[cleanNewId] = currentCanal;
+    updatedPhones[cleanNewId] = currentPhone;
 
     setConfig((prev) => ({
       ...prev,
       storesList: updatedStoresList,
       storeNames: updatedNames,
       storeCanals: updatedCanals,
+      storePhones: updatedPhones,
     }));
 
     setRecords((prev) => {
@@ -702,21 +790,27 @@ export default function App() {
       const name =
         (config.storeNames?.[st.id] || st.name || st.id).trim() || st.id;
       const canal = config.storeCanals?.[st.id] || st.canal || 'Q';
-      return { id: st.id, canal, name };
+      const phone = String(config.storePhones?.[st.id] ?? st.phone ?? '').trim();
+      return { id: st.id, canal, name, phone };
     });
 
     const cleanNames = {};
     const cleanCanals = {};
+    const cleanPhones = {};
     cleanStoresList.forEach((s) => {
       cleanNames[s.id] = s.name;
       cleanCanals[s.id] = s.canal;
+      cleanPhones[s.id] = s.phone;
     });
 
     const nextConfig = {
       ...config,
+      managerName: (config.managerName || 'Clara').trim(),
+      managerPhone: String(config.managerPhone || '').trim(),
       storesList: cleanStoresList,
       storeNames: cleanNames,
       storeCanals: cleanCanals,
+      storePhones: cleanPhones,
     };
 
     setConfig(nextConfig);
@@ -730,12 +824,15 @@ export default function App() {
           zoneName: nextConfig.zoneName,
           channel: nextConfig.channel,
           leader: nextConfig.leader,
+          managerName: nextConfig.managerName,
+          managerPhone: nextConfig.managerPhone,
           targetConversion: nextConfig.targetConversion,
           targetAPF: nextConfig.targetAPF,
           targetPPF: nextConfig.targetPPF,
           storesList: cleanStoresList,
           storeNames: cleanNames,
           storeCanals: cleanCanals,
+          storePhones: cleanPhones,
         })
       );
     } catch (e) {}
@@ -743,7 +840,7 @@ export default function App() {
     const synced = await forceSyncNow();
     if (synced) {
       showToast(
-        `¡Guardado! Tiendas (${cleanStoresList.length}) y calendario de activaciones sincronizados en la nube.`
+        `¡Guardado! Tiendas (${cleanStoresList.length}), contactos WhatsApp y activaciones sincronizados.`
       );
     } else {
       showToast(
@@ -753,7 +850,7 @@ export default function App() {
   };
 
   // ============================================================================
-  // CARGUE MASIVO DESDE EXCEL (PREVISUALIZACIÓN Y APLICACIÓN)
+  // CARGUE MASIVO DESDE EXCEL
   // ============================================================================
 
   const bulkPreview = useMemo(() => {
@@ -786,7 +883,7 @@ export default function App() {
     a.download = `Plantilla_${bulkField.toUpperCase()}_${activeMonthName}_${config.year}.csv`;
     a.click();
     URL.revokeObjectURL(url);
-    showToast('Plantilla CSV descargada. Puedes editarla en Excel y copiar/pegar aquí.');
+    showToast('Plantilla CSV descargada.');
   };
 
   const handleApplyBulkUpload = () => {
@@ -820,17 +917,18 @@ export default function App() {
     };
 
     showToast(
-      `${fieldLabelMap[bulkField]} actualizado en ${bulkPreview.matchedStores.length} tiendas para ${activeMonthName} ${config.year}.`
+      `${fieldLabelMap[bulkField]} actualizado en ${bulkPreview.matchedStores.length} tiendas.`
     );
     setBulkModalOpen(false);
     setBulkRawText('');
   };
 
   // ============================================================================
-  // ACCIONES: SIMULAR DATOS, LIMPIAR, EXPORTAR E IMPORTAR
+  // ACCIONES: SIMULAR, LIMPIAR, EXPORTAR E IMPORTAR
   // ============================================================================
 
   const handleSimulateData = () => {
+    setMobileActionsOpen(false);
     setConfirmModal({
       title: `Simular datos reales hasta el día ${effectiveCutoffDay} de ${activeMonthName} ${config.year}`,
       message: `Se generarán ventas, unidades, facturas, tráfico (solo en Q; FQ queda con tráfico en 0 por no tener sensor) y Año Pasado (LY) del día 1 al ${effectiveCutoffDay}.`,
@@ -907,13 +1005,14 @@ export default function App() {
         });
         setConfirmModal(null);
         showToast(
-          `Datos simulados cargados del 1 al ${effectiveCutoffDay} de ${activeMonthName} (FQ sin tráfico).`
+          `Datos simulados cargados del 1 al ${effectiveCutoffDay} de ${activeMonthName}.`
         );
       },
     });
   };
 
   const handleClearSales = () => {
+    setMobileActionsOpen(false);
     setConfirmModal({
       title: `Limpiar ventas de ${activeMonthName} ${config.year}`,
       message:
@@ -950,6 +1049,7 @@ export default function App() {
   };
 
   const handleExportCSV = () => {
+    setMobileActionsOpen(false);
     const storeHeaders = activeCatalogStores.flatMap((st) => [
       `${st.id} Ppto`,
       `${st.id} Venta`,
@@ -1027,6 +1127,7 @@ export default function App() {
   };
 
   const handleExportJSON = () => {
+    setMobileActionsOpen(false);
     const payload = {
       version: 'Zona_FQ_Q_PPTO_v4',
       exportedAt: new Date().toISOString(),
@@ -1047,6 +1148,7 @@ export default function App() {
   };
 
   const handleImportJSON = (e) => {
+    setMobileActionsOpen(false);
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
@@ -1061,9 +1163,11 @@ export default function App() {
             importedStores = getEffectiveStores(parsed.config);
             const sNames = {};
             const sCanals = {};
+            const sPhones = {};
             importedStores.forEach((s) => {
               sNames[s.id] = s.name;
               sCanals[s.id] = s.canal;
+              sPhones[s.id] = s.phone || '';
             });
             setConfig({
               ...INITIAL_CONFIG,
@@ -1071,6 +1175,7 @@ export default function App() {
               storesList: importedStores,
               storeNames: sNames,
               storeCanals: sCanals,
+              storePhones: sPhones,
             });
           }
           setRecords(
@@ -1103,142 +1208,8 @@ export default function App() {
     return 'Todos los días';
   };
 
-  const handleCopyWhatsAppReport = async () => {
-    const canalTitle = CANAL_LABELS[canalFilter] || canalFilter;
-    const scopeTitle =
-      storeFilter === 'ALL'
-        ? `${canalTitle} (${visibleStores.length} tiendas)`
-        : config.storeNames[storeFilter] || storeFilter;
-
-    const cutoffDateStr = `${String(effectiveCutoffDay).padStart(2, '0')}/${String(
-      config.monthNum
-    ).padStart(2, '0')}/${config.year}`;
-
-    const convLine = analytics.hasTrafficScope
-      ? `• Conversión (tiendas con sensor): *${fmtPct(
-          analytics.cumConversion,
-          1
-        )}* (Meta: ${fmtPct(config.targetConversion, 1)})`
-      : `• Conversión: *N/A (FQ sin sensor de tráfico)*`;
-
-    const lostConvLine = analytics.hasTrafficScope
-      ? `• Por Conversión: *${fmtMillions(analytics.impactConv, 2, true)}*`
-      : `• Por Conversión: *N/A (Sin sensor FQ)*`;
-
-    const comp = analytics.activationComparison;
-    const lines = [
-      `📊 *REPORTE EJECUTIVO · ${canalTitle}*`,
-      `📅 *Mes:* ${activeMonthName} ${config.year} | *Corte:* ${cutoffDateStr}`,
-      `⚡ *Filtro Activación:* ${getActivationFilterLabel()}`,
-      `👤 *Líder:* ${config.leader}`,
-      `🏪 *Vista:* ${scopeTitle}`,
-      ``,
-      `💰 *1. CUMPLIMIENTO & PRESUPUESTO*`,
-      `• Ppto Mes (filtro): *${fmtMillions(analytics.monthPpto, 1)}*`,
-      `• Ppto Acumulado al corte: *${fmtMillions(analytics.cumPptoCutoff, 1)}*`,
-      `• Venta Acumulada: *${fmtMillions(analytics.cumSalesCutoff, 1)}*`,
-      `• % Cumplimiento Acum.: *${fmtPct(analytics.cumCompliance, 1)}*`,
-      `• Deuda (−) / Colchón (+): *${fmtMillions(analytics.cumDebt, 1, true)}*`,
-      `• Crec. vs Año Pasado: *${fmtPct(analytics.varSalesYoY, 1, true)}*`,
-      ``,
-      `⚡ *2. ACTIVACIONES VS SIN ACTIVACIONES (PROM. DIARIO AL CORTE)*`,
-      `• Con Activación (${comp.con.dias}d): *${fmtMillions(
-        comp.con.ventaDiaria,
-        2
-      )}/día* · Cumpl ${fmtPct(comp.con.compliance, 1)} | APF ${fmtDec(
-        comp.con.apf,
-        2
-      )} | PPF ${fmtCOP(comp.con.ppf)}`,
-      `• Sin Activación (${comp.sin.dias}d): *${fmtMillions(
-        comp.sin.ventaDiaria,
-        2
-      )}/día* · Cumpl ${fmtPct(comp.sin.compliance, 1)} | APF ${fmtDec(
-        comp.sin.apf,
-        2
-      )} | PPF ${fmtCOP(comp.sin.ppf)}`,
-      `• Impacto Venta Diaria: *${
-        comp.deltas.ventaDiariaPct !== null
-          ? fmtPct(comp.deltas.ventaDiariaPct, 1, true)
-          : 'N/A'
-      }*`,
-      ``,
-      `🎯 *3. KPIs COMERCIALES (REAL VS DESEADO)*`,
-      convLine,
-      `• APF (Art./Fact.): *${fmtDec(analytics.cumAPF, 2)}* (Meta: ${fmtDec(
-        config.targetAPF,
-        2
-      )})`,
-      `• PPF (Prom./Fact.): *${
-        analytics.cumTicketsCutoff > 0 ? fmtCOP(analytics.cumPPF) : '$0'
-      }* (Meta: ${fmtCOP(config.targetPPF)})`,
-      `• PPA (Precio/Art.): *${
-        analytics.cumUnitsCutoff > 0 ? fmtCOP(analytics.cumPPA) : '$0'
-      }* (Meta: ${fmtCOP(analytics.ppaTarget)})`,
-      ``,
-      `⚠️ *4. VENTA PERDIDA REAL (−) / A FAVOR (+)*`,
-      lostConvLine,
-      `• Por APF: *${fmtMillions(analytics.impactAPF, 2, true)}*`,
-      `• Por PPF: *${fmtMillions(analytics.impactPPF, 2, true)}*`,
-      `• Neto Total Palancas: *${fmtMillions(analytics.impactAllThree, 1, true)}*`,
-    ];
-
-    if (storeFilter === 'ALL') {
-      lines.push(
-        ``,
-        `🏬 *5. DESGLOSE POR TIENDA AL CORTE (${visibleStores.length} TIENDAS)*`
-      );
-      analytics.storesList.forEach((st) => {
-        lines.push(
-          `▪️ *[${st.canal}] ${st.name}*: Venta *${fmtMillions(
-            st.sales,
-            1
-          )}* / Ppto ${fmtMillions(st.ppto, 1)} (*${fmtPct(
-            st.compliance,
-            1
-          )}*) · LY ${fmtPct(st.varSalesYoY, 1, true)}`
-        );
-      });
-    }
-
-    const reportText = lines.join('\n');
-
-    let copied = false;
-    try {
-      if (navigator?.clipboard?.writeText) {
-        await navigator.clipboard.writeText(reportText);
-        copied = true;
-      }
-    } catch (e) {
-      copied = false;
-    }
-
-    if (!copied) {
-      try {
-        const textArea = document.createElement('textarea');
-        textArea.value = reportText;
-        textArea.style.position = 'fixed';
-        textArea.style.left = '-9999px';
-        document.body.appendChild(textArea);
-        textArea.focus();
-        textArea.select();
-        copied = document.execCommand('copy');
-        document.body.removeChild(textArea);
-      } catch (e) {
-        copied = false;
-      }
-    }
-
-    if (copied) {
-      setCopiedWhatsApp(true);
-      showToast('Reporte ejecutivo copiado para pegar en WhatsApp.');
-      setTimeout(() => setCopiedWhatsApp(false), 2500);
-    } else {
-      showToast('No se pudo acceder al portapapeles automáticamente.');
-    }
-  };
-
   // ============================================================================
-  // MOTOR DE CÁLCULOS FINANCIEROS, ACTIVACIONES Y COMPARATIVO CON VS SIN
+  // MOTOR DE CÁLCULOS FINANCIEROS, ACTIVACIONES Y MÉTRICAS POR TIENDA
   // ============================================================================
 
   const analytics = useMemo(() => {
@@ -1403,7 +1374,6 @@ export default function App() {
     const sliceToCutoff = sliceToCutoffAll.filter((d) => d.matchesFilter);
     const cutoffRow = dailyAll[effectiveCutoffDay - 1] || dailyAll[0];
 
-    // Comparativo permanente al corte: CON Activaciones vs. SIN Activaciones
     const summarizeBucket = (bucketDays) => {
       const dias = bucketDays.length;
       const diasConVenta = bucketDays.filter((d) => d.sales > 0).length;
@@ -1415,12 +1385,10 @@ export default function App() {
       const sTickets = bucketDays.reduce((a, d) => a + d.sensorTickets, 0);
       const sTraffic = bucketDays.reduce((a, d) => a + d.sensorTraffic, 0);
       const ventaDiaria = divisor > 0 ? sales / divisor : 0;
-      const pptoDiario = dias > 0 ? ppto / dias : 0;
       const compliance = ppto > 0 ? (sales / ppto) * 100 : 0;
       const conversion = sTraffic > 0 ? (sTickets / sTraffic) * 100 : 0;
       const apf = tickets > 0 ? units / tickets : 0;
       const ppf = tickets > 0 ? sales / tickets : 0;
-      const ppa = units > 0 ? sales / units : 0;
 
       return {
         dias,
@@ -1428,22 +1396,18 @@ export default function App() {
         ppto,
         sales,
         ventaDiaria,
-        pptoDiario,
         compliance,
         conversion,
         apf,
         ppf,
-        ppa,
-        units,
-        tickets,
         traffic: sTraffic,
       };
     };
 
     const conStats = summarizeBucket(sliceToCutoffAll.filter((d) => d.hasActivation));
     const sinStats = summarizeBucket(sliceToCutoffAll.filter((d) => !d.hasActivation));
-
     const calcRelDelta = (a, b) => (b > 0 ? ((a - b) / b) * 100 : null);
+
     const activationComparison = {
       con: conStats,
       sin: sinStats,
@@ -1662,7 +1626,6 @@ export default function App() {
       };
     });
 
-    // Resumen dinámico por TODOS los eventos / activaciones manuales del mes
     const dynamicEventNames = Array.from(
       new Set(daily.map((d) => d.event).filter(Boolean))
     );
@@ -1724,14 +1687,20 @@ export default function App() {
       );
     }, 0);
 
-    const storesList = visibleStores.map((st) => {
+    // Métricas completas por tienda (incluye venta perdida y teléfono WhatsApp)
+    const computeStoreMetric = (st) => {
       const stCanal = config.storeCanals?.[st.id] || st.canal;
       const hasSensor = stCanal !== 'FQ';
       const rows = records.stores[st.id] || [];
+      const monthPptoStore = rows.reduce(
+        (acc, r, idx) => (dailyAll[idx]?.matchesFilter ? acc + r.ppto : acc),
+        0
+      );
       const slice = rows
         .slice(0, effectiveCutoffDay)
         .filter((_, idx) => dailyAll[idx]?.matchesFilter);
 
+      const cutoffDayRec = rows[effectiveCutoffDay - 1] || { ppto: 0, sales: 0 };
       const operatedDays = slice.filter((r) => r.operated).length;
       const ppto = slice.reduce((acc, r) => acc + r.ppto, 0);
       const sales = slice.reduce((acc, r) => acc + r.sales, 0);
@@ -1752,12 +1721,37 @@ export default function App() {
       const share =
         totalScopeSalesCutoff > 0 ? (sales / totalScopeSalesCutoff) * 100 : 0;
 
+      const sImpactConv =
+        hasSensor && traffic > 0 && tickets > 0
+          ? (tickets - traffic * convTargetFrac) * ppf
+          : 0;
+      const sImpactAPF =
+        tickets > 0 && units > 0 ? (units - tickets * apfTarget) * ppa : 0;
+      const sImpactPPF =
+        tickets > 0 && sales > 0 ? sales - tickets * ppfTarget : 0;
+      const sImpactNet =
+        hasSensor && traffic > 0
+          ? sales - traffic * convTargetFrac * ppfTarget
+          : sImpactPPF;
+
+      const sLevers = [
+        ...(hasSensor ? [{ name: 'Conversión', impact: sImpactConv }] : []),
+        { name: 'APF', impact: sImpactAPF },
+        { name: 'PPF', impact: sImpactPPF },
+      ]
+        .filter((l) => l.impact < -1)
+        .sort((a, b) => a.impact - b.impact);
+
       return {
         id: st.id,
         canal: stCanal,
         hasSensor,
-        name: config.storeNames[st.id] || st.name,
+        name: config.storeNames?.[st.id] || st.name,
+        phone: String(config.storePhones?.[st.id] ?? st.phone ?? '').trim(),
         operatedDays,
+        monthPptoStore,
+        cutoffSales: cutoffDayRec.sales || 0,
+        cutoffPpto: cutoffDayRec.ppto || 0,
         ppto,
         sales,
         salesLY,
@@ -1772,8 +1766,17 @@ export default function App() {
         ppf,
         ppa,
         share,
+        impactConv: sImpactConv,
+        impactAPF: sImpactAPF,
+        impactPPF: sImpactPPF,
+        impactNet: sImpactNet,
+        topLosingLever: sLevers[0] || null,
       };
-    });
+    };
+
+    const allStoresMetrics = activeCatalogStores.map(computeStoreMetric);
+    const visibleIds = new Set(visibleStores.map((s) => s.id));
+    const storesList = allStoresMetrics.filter((s) => visibleIds.has(s.id));
 
     const storesWithSales = storesList.filter((s) => s.sales > 0);
     const bestSalesStore =
@@ -1867,6 +1870,7 @@ export default function App() {
       varPPFYoY,
       varAPFYoY,
       varPPAYoY,
+      allStoresMetrics,
       storesList,
       storesWithSales,
       bestSalesStore,
@@ -1887,6 +1891,203 @@ export default function App() {
     activeCatalogStores,
     daysCount,
   ]);
+
+  // ============================================================================
+  // GENERADORES DE MENSAJES WHATSAPP (PARA CLARA / GERENCIA Y POR CADA TIENDA)
+  // ============================================================================
+
+  const cutoffDateFormatted = `${String(effectiveCutoffDay).padStart(
+    2,
+    '0'
+  )}/${String(config.monthNum).padStart(2, '0')}/${config.year}`;
+
+  const buildExecutiveWhatsAppMessage = () => {
+    const bossName = (config.managerName || 'Clara').trim();
+    const canalTitle = CANAL_LABELS[canalFilter] || canalFilter;
+    const scopeTitle =
+      storeFilter === 'ALL'
+        ? `${canalTitle} (${visibleStores.length} tiendas)`
+        : config.storeNames[storeFilter] || storeFilter;
+
+    const convLine = analytics.hasTrafficScope
+      ? `• Conversión (Q): *${fmtPct(analytics.cumConversion, 1)}* (Meta: ${fmtPct(
+          config.targetConversion,
+          1
+        )})`
+      : `• Conversión: *N/A (FQ sin sensor)*`;
+
+    const comp = analytics.activationComparison;
+    const lines = [
+      `Hola *${bossName}*, te comparto el corte ejecutivo de *${config.zoneCode}* 📊`,
+      `📅 *Periodo:* ${activeMonthName} ${config.year} | *Corte:* ${cutoffDateFormatted}`,
+      `🏪 *Vista:* ${scopeTitle} | *Filtro:* ${getActivationFilterLabel()}`,
+      ``,
+      `💰 *1. CUMPLIMIENTO & PRESUPUESTO*`,
+      `• Ppto Mes: *${fmtMillions(analytics.monthPpto, 1)}*`,
+      `• Ppto Acum. corte: *${fmtMillions(analytics.cumPptoCutoff, 1)}*`,
+      `• Venta Acum.: *${fmtMillions(analytics.cumSalesCutoff, 1)}*`,
+      `• % Cumplimiento: *${fmtPct(analytics.cumCompliance, 1)}*`,
+      `• Deuda (−) / Colchón (+): *${fmtMillions(analytics.cumDebt, 1, true)}*`,
+      `• Crec. vs Año Pasado: *${fmtPct(analytics.varSalesYoY, 1, true)}*`,
+      ``,
+      `⚡ *2. ACTIVACIONES VS BASE (PROM. DIARIO)*`,
+      `• Con Activación (${comp.con.dias}d): *${fmtMillions(
+        comp.con.ventaDiaria,
+        2
+      )}/día* (${fmtPct(comp.con.compliance, 1)})`,
+      `• Sin Activación (${comp.sin.dias}d): *${fmtMillions(
+        comp.sin.ventaDiaria,
+        2
+      )}/día* (${fmtPct(comp.sin.compliance, 1)})`,
+      `• Impacto Activación: *${
+        comp.deltas.ventaDiariaPct !== null
+          ? fmtPct(comp.deltas.ventaDiariaPct, 1, true)
+          : 'N/A'
+      }*`,
+      ``,
+      `🎯 *3. KPIs COMERCIALES*`,
+      convLine,
+      `• APF: *${fmtDec(analytics.cumAPF, 2)}* (Meta ${fmtDec(config.targetAPF, 2)})`,
+      `• PPF: *${fmtCOP(analytics.cumPPF)}* (Meta ${fmtCOP(config.targetPPF)})`,
+      `• PPA: *${fmtCOP(analytics.cumPPA)}* (Meta ${fmtCOP(analytics.ppaTarget)})`,
+      `• Venta Perdida / A favor Neto: *${fmtMillions(
+        analytics.impactAllThree,
+        1,
+        true
+      )}*`,
+      ``,
+      `🏬 *4. RESUMEN POR TIENDA AL CORTE*`,
+      ...analytics.storesList.map(
+        (st) =>
+          `▪️ *[${st.canal}] ${st.name}*: ${fmtMillions(
+            st.sales,
+            1
+          )} / ${fmtMillions(st.ppto, 1)} (*${fmtPct(
+            st.compliance,
+            1
+          )}*) · ${fmtMillions(st.debt, 1, true)} · LY ${fmtPct(
+            st.varSalesYoY,
+            1,
+            true
+          )}`
+      ),
+    ];
+
+    return lines.join('\n');
+  };
+
+  const buildStoreWhatsAppMessage = (st) => {
+    const convLine = st.hasSensor
+      ? `• Conversión: *${
+          st.conversion !== null ? fmtPct(st.conversion, 1) : '0.0%'
+        }* (Meta: ${fmtPct(config.targetConversion, 1)})`
+      : null;
+
+    const lostConvLine = st.hasSensor
+      ? `• Por Conversión: *${fmtMillions(st.impactConv, 2, true)}*`
+      : null;
+
+    const focusLine = st.topLosingLever
+      ? `🚨 *Foco prioritario:* Mejorar *${
+          st.topLosingLever.name
+        }* (${fmtMillions(st.topLosingLever.impact, 2)}) para recuperar venta.`
+      : `✅ *Excelente gestión:* Todos los indicadores están en meta.`;
+
+    const lines = [
+      `Hola equipo *${st.name}* 👋`,
+      `Te comparto el seguimiento de tu tienda al corte del *${cutoffDateFormatted}* (${activeMonthName} ${config.year}):`,
+      ``,
+      `💰 *PRESUPUESTO Y VENTA*`,
+      `• Ppto Mes: *${fmtMillions(st.monthPptoStore, 1)}*`,
+      `• Ppto Acum. al corte: *${fmtMillions(st.ppto, 1)}*`,
+      `• Venta Acumulada: *${fmtMillions(st.sales, 1)}*`,
+      `• % Cumplimiento: *${fmtPct(st.compliance, 1)}*`,
+      `• ${st.debt < 0 ? 'Deuda' : 'Colchón'} vs Ppto: *${fmtMillions(
+        st.debt,
+        2,
+        true
+      )}*`,
+      `• Día de corte (${cutoffDateFormatted}): Venta *${fmtCOP(
+        st.cutoffSales
+      )}* vs Ppto *${fmtCOP(st.cutoffPpto)}*`,
+      `• Crec. vs Año Pasado: *${
+        st.salesLY > 0 ? fmtPct(st.varSalesYoY, 1, true) : 'Sin base LY'
+      }*`,
+      ``,
+      `🎯 *TUS KPIs COMERCIALES*`,
+      ...(convLine ? [convLine] : []),
+      `• APF (Art./Fact.): *${fmtDec(st.apf, 2)}* (Meta: ${fmtDec(
+        config.targetAPF,
+        2
+      )})`,
+      `• PPF (Ticket Prom.): *${fmtCOP(st.ppf)}* (Meta: ${fmtCOP(
+        config.targetPPF
+      )})`,
+      `• PPA (Precio/Art.): *${fmtCOP(st.ppa)}* (Meta: ${fmtCOP(
+        analytics.ppaTarget
+      )})`,
+      `• Facturas: *${fmtInt(st.tickets)}* | Unidades: *${fmtInt(st.units)}*`,
+      ``,
+      `⚠️ *OPORTUNIDAD / VENTA PERDIDA REAL*`,
+      ...(lostConvLine ? [lostConvLine] : []),
+      `• Por APF: *${fmtMillions(st.impactAPF, 2, true)}*`,
+      `• Por PPF: *${fmtMillions(st.impactPPF, 2, true)}*`,
+      ``,
+      focusLine,
+      `¡Vamos con toda por ese cumplimiento! 💪`,
+    ];
+
+    return lines.join('\n');
+  };
+
+  const handleCopyText = async (text, keyLabel, toastMsg) => {
+    let copied = false;
+    try {
+      if (navigator?.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        copied = true;
+      }
+    } catch (e) {
+      copied = false;
+    }
+
+    if (!copied) {
+      try {
+        const textArea = document.createElement('textarea');
+        textArea.value = text;
+        textArea.style.position = 'fixed';
+        textArea.style.left = '-9999px';
+        document.body.appendChild(textArea);
+        textArea.focus();
+        textArea.select();
+        copied = document.execCommand('copy');
+        document.body.removeChild(textArea);
+      } catch (e) {
+        copied = false;
+      }
+    }
+
+    if (copied) {
+      setCopiedKey(keyLabel);
+      showToast(toastMsg || 'Mensaje copiado al portapapeles.');
+      setTimeout(() => setCopiedKey(null), 2200);
+    } else {
+      showToast('No se pudo copiar automáticamente.');
+    }
+  };
+
+  const handleSendWhatsApp = (targetKey, rawPhone, messageText, targetLabel) => {
+    const url = buildWhatsAppUrl(rawPhone, messageText);
+    window.open(url, '_blank', 'noopener,noreferrer');
+    setSentWhatsAppIds((prev) => ({ ...prev, [targetKey]: true }));
+    if (!normalizeWhatsAppPhone(rawPhone)) {
+      showToast(
+        `Abriendo WhatsApp para ${targetLabel} (sin número guardado; elige el contacto en WhatsApp).`
+      );
+    } else {
+      showToast(`Abriendo chat de WhatsApp con ${targetLabel}.`);
+    }
+  };
 
   // ============================================================================
   // DATOS ORDENABLES PARA TODAS LAS TABLAS
@@ -2070,7 +2271,7 @@ export default function App() {
   };
 
   // ============================================================================
-  // BARRA DE FILTROS REUTILIZABLE (CANAL FQ/Q + TIENDA + ACTIVACIONES)
+  // BARRA DE FILTROS REUTILIZABLE (COMPACTA EN MÓVIL, COMPLETA EN PC)
   // ============================================================================
 
   const activeCanalTitle = CANAL_LABELS[canalFilter] || canalFilter;
@@ -2078,11 +2279,6 @@ export default function App() {
     storeFilter !== 'ALL'
       ? ` · ${config.storeNames[storeFilter] || storeFilter}`
       : ` · ${activeCanalTitle}`;
-
-  const cutoffDateFormatted = `${String(effectiveCutoffDay).padStart(
-    2,
-    '0'
-  )}/${String(config.monthNum).padStart(2, '0')}/${config.year}`;
 
   const activeScopeLabel =
     storeFilter === 'ALL'
@@ -2092,7 +2288,7 @@ export default function App() {
   const renderScopeFilterBar = () => (
     <div className="border-t border-slate-200 bg-slate-50">
       <div className="grid grid-cols-1 md:grid-cols-12 items-stretch">
-        <div className="md:col-span-2 bg-[#0F172A] text-white px-4 py-2.5 flex items-center font-extrabold text-xs uppercase tracking-wider">
+        <div className="md:col-span-2 bg-[#0F172A] text-white px-3 sm:px-4 py-1.5 sm:py-2.5 flex items-center font-extrabold text-[11px] sm:text-xs uppercase tracking-wider">
           CANAL (FQ / Q):
         </div>
         <div className="md:col-span-3 bg-sky-50 px-3 py-1.5 flex items-center border-y md:border-y-0 md:border-x border-slate-200">
@@ -2109,7 +2305,7 @@ export default function App() {
           </select>
         </div>
 
-        <div className="md:col-span-2 bg-[#1E293B] text-white px-4 py-2.5 flex items-center font-extrabold text-xs uppercase tracking-wider">
+        <div className="md:col-span-2 bg-[#1E293B] text-white px-3 sm:px-4 py-1.5 sm:py-2.5 flex items-center font-extrabold text-[11px] sm:text-xs uppercase tracking-wider">
           FILTRAR TIENDA:
         </div>
         <div className="md:col-span-5 bg-sky-50 px-3 py-1.5 flex items-center border-t md:border-t-0 md:border-l border-slate-200">
@@ -2131,9 +2327,9 @@ export default function App() {
         </div>
       </div>
 
-      {/* FILA 2: FILTRO DE ACTIVACIONES COMERCIALES (TOMA LO MANUAL DE PARÁMETROS) */}
+      {/* FILA 2: FILTRO DE ACTIVACIONES COMERCIALES */}
       <div className="grid grid-cols-1 md:grid-cols-12 items-stretch border-t border-slate-200">
-        <div className="md:col-span-2 bg-[#0D9488] text-white px-4 py-2.5 flex items-center gap-1.5 font-extrabold text-xs uppercase tracking-wider">
+        <div className="md:col-span-2 bg-[#0D9488] text-white px-3 sm:px-4 py-1.5 sm:py-2.5 flex items-center gap-1.5 font-extrabold text-[11px] sm:text-xs uppercase tracking-wider">
           <Zap className="w-3.5 h-3.5 shrink-0" />
           <span>ACTIVACIONES:</span>
         </div>
@@ -2195,26 +2391,24 @@ export default function App() {
     </div>
   );
 
-  // TARJETA COMPARATIVA: CON ACTIVACIONES VS SIN ACTIVACIONES
   const renderActivationComparisonCard = () => {
     const { con, sin, deltas } = analytics.activationComparison;
     return (
       <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
-        <div className="bg-slate-900 text-white px-4 py-2 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider">
-            <Zap className="w-3.5 h-3.5 text-teal-400" />
+        <div className="bg-slate-900 text-white px-3 sm:px-4 py-2 flex flex-wrap items-center justify-between gap-1.5">
+          <div className="flex items-center gap-1.5 text-[11px] sm:text-xs font-extrabold uppercase tracking-wider">
+            <Zap className="w-3.5 h-3.5 text-teal-400 shrink-0" />
             <span>
-              COMPARATIVO AL CORTE ({cutoffDateFormatted}): CON ACTIVACIONES VS. SIN ACTIVACIONES
+              ACTIVACIONES VS. BASE ({cutoffDateFormatted})
             </span>
           </div>
-          <span className="text-[11px] text-slate-300 font-semibold">
-            Promedio diario · {activeScopeLabel}
+          <span className="text-[10.5px] sm:text-[11px] text-slate-300 font-semibold">
+            Prom. diario · {activeScopeLabel}
           </span>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-slate-200 text-xs">
-          {/* CON ACTIVACIONES */}
-          <div className="p-3.5 bg-teal-50/40 space-y-1.5">
+          <div className="p-3 bg-teal-50/40 space-y-1.5">
             <div className="flex items-center justify-between">
               <span className="font-extrabold text-teal-900 uppercase">
                 CON ACTIVACIONES
@@ -2223,7 +2417,7 @@ export default function App() {
                 {con.dias} días
               </span>
             </div>
-            <div className="text-lg font-black text-slate-950">
+            <div className="text-base sm:text-lg font-black text-slate-950">
               {fmtMillions(con.ventaDiaria, 2)}{' '}
               <span className="text-[11px] font-semibold text-slate-600">/ día</span>
             </div>
@@ -2249,8 +2443,7 @@ export default function App() {
             </div>
           </div>
 
-          {/* SIN ACTIVACIONES */}
-          <div className="p-3.5 bg-slate-50/70 space-y-1.5">
+          <div className="p-3 bg-slate-50/70 space-y-1.5">
             <div className="flex items-center justify-between">
               <span className="font-extrabold text-slate-800 uppercase">
                 SIN ACTIVACIONES (BASE)
@@ -2259,7 +2452,7 @@ export default function App() {
                 {sin.dias} días
               </span>
             </div>
-            <div className="text-lg font-black text-slate-950">
+            <div className="text-base sm:text-lg font-black text-slate-950">
               {fmtMillions(sin.ventaDiaria, 2)}{' '}
               <span className="text-[11px] font-semibold text-slate-600">/ día</span>
             </div>
@@ -2285,8 +2478,7 @@ export default function App() {
             </div>
           </div>
 
-          {/* IMPACTO / DELTA */}
-          <div className="p-3.5 bg-white space-y-1.5">
+          <div className="p-3 bg-white space-y-1.5">
             <div className="font-extrabold text-slate-950 uppercase">
               IMPACTO ACTIVACIÓN VS. BASE
             </div>
@@ -2369,24 +2561,61 @@ export default function App() {
       </div>
     );
   };
+  // Datos preparados para curvas suaves (corta los días futuros sin venta para no caer a $0)
+  const dailyAreaSalesData = useMemo(
+    () =>
+      analytics.daily.map((d) => ({
+        ...d,
+        dayLabel: String(d.day).padStart(2, '0'),
+        salesPlot: d.hasData || d.day <= effectiveCutoffDay ? d.sales : null,
+        salesLYPlot: d.salesLY > 0 || d.day <= effectiveCutoffDay ? d.salesLY : null,
+      })),
+    [analytics.daily, effectiveCutoffDay]
+  );
+
+  const dailyTrendData = useMemo(
+    () =>
+      analytics.daily.map((d) => {
+        const activeDay = d.hasData && d.day <= effectiveCutoffDay;
+        return {
+          day: String(d.day).padStart(2, '0'),
+          event: d.event,
+          conv:
+            activeDay && d.sensorTraffic > 0
+              ? Number(d.conversion.toFixed(1))
+              : null,
+          apf: activeDay && d.tickets > 0 ? Number(d.apf.toFixed(2)) : null,
+          ppf: activeDay && d.tickets > 0 ? Math.round(d.ppf) : null,
+        };
+      }),
+    [analytics.daily, effectiveCutoffDay]
+  );
+
+  const sentStoresCount = useMemo(
+    () =>
+      analytics.allStoresMetrics.filter((st) => Boolean(sentWhatsAppIds[st.id]))
+        .length,
+    [analytics.allStoresMetrics, sentWhatsAppIds]
+  );
+
   // ============================================================================
   // RENDERIZADO PRINCIPAL
   // ============================================================================
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] text-slate-950 font-sans pb-14 tabular-nums">
+    <div className="min-h-screen bg-[#F8FAFC] text-slate-950 font-sans pb-16 tabular-nums">
       {/* TOAST DE NOTIFICACIÓN */}
       {toast && (
-        <div className="fixed bottom-5 right-5 z-50 flex items-center gap-2.5 bg-[#0F172A] text-white px-4 py-3 rounded-xl shadow-2xl border border-sky-400/40">
+        <div className="fixed bottom-4 left-3 right-3 sm:left-auto sm:right-5 sm:bottom-5 z-50 flex items-center gap-2.5 bg-[#0F172A] text-white px-4 py-3 rounded-xl shadow-2xl border border-sky-400/40">
           <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
-          <span className="text-sm font-medium">{toast}</span>
+          <span className="text-xs sm:text-sm font-medium">{toast}</span>
         </div>
       )}
 
       {/* MODAL DE CONFIRMACIÓN */}
       {confirmModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200">
+          <div className="bg-white rounded-2xl max-w-md w-full p-5 sm:p-6 shadow-2xl border border-slate-200">
             <div className="flex items-start gap-3">
               <div
                 className={`p-2.5 rounded-xl shrink-0 ${
@@ -2428,13 +2657,243 @@ export default function App() {
         </div>
       )}
 
+      {/* MODAL: CENTRO DE ENVÍO WHATSAPP (JEFE CLARA + CADA TIENDA PERSONALIZADA) */}
+      {whatsappModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 backdrop-blur-xs p-3 sm:p-4">
+          <div className="bg-white rounded-2xl max-w-3xl w-full shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[90vh]">
+            <div className="bg-[#0F172A] text-white px-4 sm:px-5 py-3.5 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 rounded-xl bg-emerald-500/20 text-emerald-400">
+                  <MessageCircle className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm sm:text-base font-extrabold uppercase tracking-wide">
+                    Centro de Envío WhatsApp · Corte {cutoffDateFormatted}
+                  </h3>
+                  <p className="text-[11px] sm:text-xs text-slate-300">
+                    Envía en 1 clic el corte ejecutivo a {config.managerName || 'Clara'} y el reporte personalizado a cada tienda.
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => setWhatsappModalOpen(false)}
+                className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-4 sm:p-5 space-y-4 overflow-y-auto">
+              {/* TARJETA DIRECTA PARA JEFE / CLARA */}
+              <div className="p-4 rounded-xl bg-emerald-50/70 border border-emerald-200 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-700 text-white text-[11px] font-extrabold uppercase">
+                      <UserCheck className="w-3.5 h-3.5" />
+                      <span>Jefe / Gerencia</span>
+                    </span>
+                    <span className="text-sm sm:text-base font-black text-slate-950">
+                      {config.managerName || 'Clara'}
+                    </span>
+                    {sentWhatsAppIds.MANAGER && (
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-extrabold">
+                        Enviado ✓
+                      </span>
+                    )}
+                  </div>
+                  <span className="inline-flex items-center gap-1 text-xs font-bold text-slate-700">
+                    <Phone className="w-3.5 h-3.5 text-emerald-700" />
+                    {config.managerPhone
+                      ? config.managerPhone
+                      : 'Sin número guardado'}
+                  </span>
+                </div>
+
+                <p className="text-xs text-slate-700">
+                  Incluye resumen consolidado ({activeScopeLabel}), cumplimiento, deuda/colchón, impacto de activaciones, KPIs y listado de todas las tiendas.
+                </p>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleSendWhatsApp(
+                        'MANAGER',
+                        config.managerPhone,
+                        buildExecutiveWhatsAppMessage(),
+                        config.managerName || 'Clara'
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#059669] hover:bg-emerald-700 text-white text-xs font-extrabold shadow-xs cursor-pointer"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    <span>Enviar WhatsApp a {config.managerName || 'Clara'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleCopyText(
+                        buildExecutiveWhatsAppMessage(),
+                        'MANAGER',
+                        `Reporte ejecutivo para ${config.managerName || 'Clara'} copiado.`
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-emerald-100 text-slate-950 border border-emerald-300 text-xs font-bold cursor-pointer"
+                  >
+                    {copiedKey === 'MANAGER' ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-[#059669]" />
+                        <span>¡Copiado!</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>Copiar mensaje</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {/* LISTADO DE ENVÍO INDIVIDUAL POR TIENDA */}
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs font-extrabold uppercase text-slate-950">
+                    Reporte personalizado por tienda ({sentStoresCount}/
+                    {analytics.allStoresMetrics.length} enviadas)
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setWhatsappModalOpen(false);
+                        setActiveTab('parametros');
+                      }}
+                      className="text-[11px] font-bold text-[#0284C7] underline hover:text-sky-800 cursor-pointer"
+                    >
+                      Editar números en Parámetros
+                    </button>
+                    {Object.keys(sentWhatsAppIds).length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setSentWhatsAppIds({})}
+                        className="text-[11px] font-bold text-slate-600 hover:text-rose-700 underline cursor-pointer"
+                      >
+                        Reiniciar marcas
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="divide-y divide-slate-200 border border-slate-200 rounded-xl overflow-hidden">
+                  {analytics.allStoresMetrics.map((st) => {
+                    const isSent = Boolean(sentWhatsAppIds[st.id]);
+                    const hasPhone = Boolean(normalizeWhatsAppPhone(st.phone));
+                    return (
+                      <div
+                        key={st.id}
+                        className={`p-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 ${
+                          isSent ? 'bg-emerald-50/40' : 'bg-white'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="px-1.5 py-0.5 rounded text-[10px] font-extrabold bg-slate-900 text-white">
+                              {st.canal}
+                            </span>
+                            <span className="font-extrabold text-xs sm:text-sm text-slate-950 truncate">
+                              {st.name}
+                            </span>
+                            {isSent && (
+                              <span className="px-1.5 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-extrabold">
+                                Enviado ✓
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-slate-700">
+                            <span>
+                              Venta: <strong className="text-slate-950">{fmtMillions(st.sales, 1)}</strong>{' '}
+                              ({fmtPct(st.compliance, 1)})
+                            </span>
+                            <span className={getSignedTextColor(st.debt)}>
+                              <strong>{fmtMillions(st.debt, 1, true)}</strong>
+                            </span>
+                            <span className="inline-flex items-center gap-1 text-slate-600">
+                              <Phone className="w-3 h-3" />
+                              {hasPhone ? st.phone : 'Sin número'}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleCopyText(
+                                buildStoreWhatsAppMessage(st),
+                                st.id,
+                                `Reporte de ${st.name} copiado.`
+                              )
+                            }
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-900 text-xs font-bold cursor-pointer"
+                            title="Copiar mensaje de esta tienda"
+                          >
+                            {copiedKey === st.id ? (
+                              <Check className="w-3.5 h-3.5 text-[#059669]" />
+                            ) : (
+                              <Copy className="w-3.5 h-3.5" />
+                            )}
+                            <span>Copiar</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleSendWhatsApp(
+                                st.id,
+                                st.phone,
+                                buildStoreWhatsAppMessage(st),
+                                st.name
+                              )
+                            }
+                            className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-extrabold text-white shadow-xs cursor-pointer ${
+                              isSent
+                                ? 'bg-teal-600 hover:bg-teal-700'
+                                : 'bg-[#059669] hover:bg-emerald-700'
+                            }`}
+                          >
+                            <Send className="w-3.5 h-3.5" />
+                            <span>{isSent ? 'Reenviar' : 'Enviar'}</span>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            <div className="px-4 sm:px-5 py-3 bg-slate-50 border-t border-slate-200 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setWhatsappModalOpen(false)}
+                className="px-4 py-2 rounded-xl text-xs font-extrabold bg-[#0F172A] text-white hover:bg-slate-800 cursor-pointer"
+              >
+                Cerrar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* MODAL DE CARGUE MASIVO DESDE EXCEL */}
       {bulkModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 backdrop-blur-xs p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 backdrop-blur-xs p-3 sm:p-4">
           <div className="bg-white rounded-2xl max-w-3xl w-full shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[90vh]">
             <div className="bg-[#0F172A] text-white px-5 py-4 flex items-center justify-between">
               <div>
-                <h3 className="text-base font-extrabold uppercase tracking-wide">
+                <h3 className="text-sm sm:text-base font-extrabold uppercase tracking-wide">
                   Cargue Masivo desde Excel · {activeMonthName} {config.year} ({daysCount} días)
                 </h3>
                 <p className="text-xs text-slate-300 mt-0.5">
@@ -2488,7 +2947,7 @@ export default function App() {
                   rows={8}
                   value={bulkRawText}
                   onChange={(e) => setBulkRawText(e.target.value)}
-                  placeholder={`Ejemplo (puedes copiar directo desde tu hoja de Excel con el código de tienda):\nFQ043\t3.450.000\t3.820.000\t2.950.000...\nQ001\t4.600.000\t4.350.000\t3.780.000...`}
+                  placeholder={`Ejemplo:\nFQ043\t3.450.000\t3.820.000\t2.950.000...\nQ001\t4.600.000\t4.350.000\t3.780.000...`}
                   className="w-full p-3 bg-slate-50 border border-slate-300 rounded-xl text-xs font-mono text-slate-950 focus:outline-none focus:ring-2 focus:ring-[#0284C7]"
                 />
               </div>
@@ -2550,19 +3009,19 @@ export default function App() {
       )}
 
       {/* ======================================================================
-          BARRA SUPERIOR DE ACCIONES, CAMBIO DE MES Y NAVEGACIÓN
+          BARRA SUPERIOR COMPACTA EN CELULAR Y COMPLETA EN PC
          ====================================================================== */}
       <div className="bg-white border-b border-slate-200 sticky top-0 z-40 shadow-xs">
-        <div className="max-w-[1440px] mx-auto px-3 sm:px-6">
-          <div className="py-2.5 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center px-2.5 py-1 rounded-md text-xs font-extrabold bg-[#0F172A] text-white tracking-wide">
+        <div className="max-w-[1440px] mx-auto px-2.5 sm:px-6">
+          <div className="py-2 flex items-center justify-between gap-2 border-b border-slate-200">
+            {/* IZQUIERDA: INSIGNIA + MES/AÑO + NUBE */}
+            <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+              <span className="hidden md:inline-flex items-center px-2.5 py-1 rounded-md text-xs font-extrabold bg-[#0F172A] text-white tracking-wide shrink-0">
                 Zona_FQ_Q_v4
               </span>
 
-              {/* SELECTOR DE MES Y AÑO */}
-              <div className="inline-flex items-center gap-1 bg-sky-50 border border-sky-200 rounded-lg px-2 py-1">
-                <Calendar className="w-3.5 h-3.5 text-[#0284C7]" />
+              <div className="inline-flex items-center gap-1 bg-sky-50 border border-sky-200 rounded-lg px-2 py-1 shrink-0">
+                <Calendar className="w-3.5 h-3.5 text-[#0284C7] hidden sm:block" />
                 <select
                   value={config.monthNum}
                   onChange={(e) =>
@@ -2576,7 +3035,7 @@ export default function App() {
                 >
                   {MONTHS_CATALOG.map((m) => (
                     <option key={m.num} value={m.num}>
-                      {m.name}
+                      {isMobile ? m.short : m.name}
                     </option>
                   ))}
                 </select>
@@ -2599,16 +3058,15 @@ export default function App() {
                 </select>
               </div>
 
-              {/* INDICADOR DE NUBE FIREBASE */}
               <button
                 type="button"
                 onClick={handleManualSyncClick}
                 title={
                   syncError?.detail
                     ? `${syncError.short}: ${syncError.detail}`
-                    : 'Conectado en tiempo real con Firebase Firestore. Haz clic para forzar sincronización.'
+                    : 'Conectado en tiempo real con Firebase Firestore. Clic para verificar.'
                 }
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-bold border transition-colors cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 rounded-md text-[11px] font-bold border transition-colors cursor-pointer shrink-0 ${
                   syncStatus === 'synced'
                     ? 'bg-emerald-50 text-[#059669] border-emerald-200 hover:bg-emerald-100'
                     : syncStatus === 'saving' || syncStatus === 'connecting'
@@ -2625,7 +3083,7 @@ export default function App() {
                       : 'bg-[#E11D48]'
                   }`}
                 />
-                <span>
+                <span className="hidden sm:inline">
                   {syncStatus === 'synced'
                     ? `Nube sincronizada${
                         lastSyncTime
@@ -2639,13 +3097,106 @@ export default function App() {
                     ? 'Guardando...'
                     : syncStatus === 'connecting'
                     ? 'Conectando...'
-                    : syncError?.short || 'Sin conexión nube'}
+                    : syncError?.short || 'Sin conexión'}
+                </span>
+                <span className="sm:hidden">
+                  {syncStatus === 'synced'
+                    ? 'Nube OK'
+                    : syncStatus === 'saving'
+                    ? 'Guard.'
+                    : syncStatus === 'connecting'
+                    ? 'Conect.'
+                    : 'Error'}
                 </span>
                 <RefreshCw className="w-3 h-3 opacity-70" />
               </button>
             </div>
 
-            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+            {/* DERECHA MÓVIL: BOTÓN WHATSAPP + MENÚ COMPACTO ACCIONES */}
+            <div className="flex md:hidden items-center gap-1.5 relative">
+              <button
+                type="button"
+                onClick={() => setWhatsappModalOpen(true)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-extrabold bg-[#059669] hover:bg-emerald-700 text-white shadow-xs cursor-pointer"
+              >
+                <MessageCircle className="w-3.5 h-3.5" />
+                <span>WhatsApp</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setMobileActionsOpen((v) => !v)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-slate-100 border border-slate-300 text-slate-900 cursor-pointer"
+              >
+                <MoreVertical className="w-3.5 h-3.5" />
+                <span>Acciones</span>
+              </button>
+
+              {mobileActionsOpen && (
+                <div className="absolute right-0 top-10 w-56 bg-white rounded-xl shadow-2xl border border-slate-200 py-1.5 z-50 text-xs font-bold text-slate-900">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileActionsOpen(false);
+                      setBulkModalOpen(true);
+                    }}
+                    className="w-full px-3.5 py-2.5 text-left flex items-center gap-2 hover:bg-indigo-50 text-indigo-700"
+                  >
+                    <FileUp className="w-4 h-4" />
+                    <span>Cargue Masivo (Excel)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSimulateData}
+                    className="w-full px-3.5 py-2.5 text-left flex items-center gap-2 hover:bg-sky-50 text-sky-700"
+                  >
+                    <Sparkles className="w-4 h-4" />
+                    <span>
+                      Simular ({effectiveCutoffDay} {activeMonthShort})
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleClearSales}
+                    className="w-full px-3.5 py-2.5 text-left flex items-center gap-2 hover:bg-rose-50 text-rose-700"
+                  >
+                    <RotateCcw className="w-4 h-4" />
+                    <span>Limpiar ventas del mes</span>
+                  </button>
+                  <div className="my-1 border-t border-slate-200" />
+                  <button
+                    type="button"
+                    onClick={handleExportCSV}
+                    className="w-full px-3.5 py-2 text-left flex items-center gap-2 hover:bg-slate-50"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>Exportar CSV</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleExportJSON}
+                    className="w-full px-3.5 py-2 text-left flex items-center gap-2 hover:bg-slate-50"
+                  >
+                    <Save className="w-4 h-4 text-sky-600" />
+                    <span>Respaldo JSON</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileActionsOpen(false);
+                      fileInputRef.current?.click();
+                    }}
+                    className="w-full px-3.5 py-2 text-left flex items-center gap-2 hover:bg-slate-50"
+                  >
+                    <Upload className="w-4 h-4" />
+                    <span>Restaurar JSON</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* DERECHA PC: BARRA COMPLETA SIN CAMBIOS */}
+            <div className="hidden md:flex flex-wrap items-center gap-1.5">
               <button
                 onClick={() => setBulkModalOpen(true)}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-extrabold bg-[#4F46E5] hover:bg-indigo-700 text-white shadow-xs transition-colors cursor-pointer"
@@ -2656,24 +3207,12 @@ export default function App() {
               </button>
 
               <button
-                onClick={handleCopyWhatsAppReport}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-extrabold text-white shadow-xs transition-all cursor-pointer ${
-                  copiedWhatsApp
-                    ? 'bg-emerald-600 hover:bg-emerald-700 ring-2 ring-emerald-300'
-                    : 'bg-[#059669] hover:bg-emerald-700'
-                }`}
+                onClick={() => setWhatsappModalOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-extrabold bg-[#059669] hover:bg-emerald-700 text-white shadow-xs transition-all cursor-pointer"
+                title="Abrir centro de envío WhatsApp para Clara y cada tienda"
               >
-                {copiedWhatsApp ? (
-                  <>
-                    <Check className="w-3.5 h-3.5" />
-                    <span>¡Copiado!</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy className="w-3.5 h-3.5" />
-                    <span>WhatsApp</span>
-                  </>
-                )}
+                <MessageCircle className="w-3.5 h-3.5" />
+                <span>Enviar WhatsApp</span>
               </button>
 
               <button
@@ -2717,23 +3256,24 @@ export default function App() {
               >
                 <Upload className="w-3.5 h-3.5 text-slate-950" />
               </button>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".json"
-                onChange={handleImportJSON}
-                className="hidden"
-              />
             </div>
+
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".json"
+              onChange={handleImportJSON}
+              className="hidden"
+            />
           </div>
 
           <nav className="flex items-center gap-1 overflow-x-auto pt-1.5 no-scrollbar">
             {[
               { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
               { id: 'resumen', label: 'Resumen Zona', icon: FileSpreadsheet },
-              { id: 'captura', label: 'Captura por Tienda', icon: Table2 },
-              { id: 'tiendas', label: 'Venta por Tienda', icon: Store },
-              { id: 'perdida', label: 'Venta Perdida Real', icon: Target },
+              { id: 'captura', label: 'Captura', icon: Table2 },
+              { id: 'tiendas', label: 'Tiendas', icon: Store },
+              { id: 'perdida', label: 'Venta Perdida', icon: Target },
               { id: 'parametros', label: 'Parámetros', icon: Settings },
             ].map((tab) => {
               const Icon = tab.icon;
@@ -2741,14 +3281,17 @@ export default function App() {
               return (
                 <button
                   key={tab.id}
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-bold rounded-t-lg border-t border-x transition-all whitespace-nowrap cursor-pointer ${
+                  onClick={() => {
+                    setActiveTab(tab.id);
+                    setMobileActionsOpen(false);
+                  }}
+                  className={`inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 sm:py-2.5 text-xs sm:text-sm font-bold rounded-t-lg border-t border-x transition-all whitespace-nowrap cursor-pointer ${
                     isActive
                       ? 'bg-[#0F172A] text-white border-[#0F172A] shadow-xs'
                       : 'bg-slate-100 text-slate-800 border-slate-200 hover:bg-slate-200/70 hover:text-slate-950'
                   }`}
                 >
-                  <Icon className="w-4 h-4" />
+                  <Icon className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                   <span>{tab.label}</span>
                 </button>
               );
@@ -2757,12 +3300,12 @@ export default function App() {
         </div>
       </div>
 
-      {/* BANNER DE DIAGNÓSTICO CUANDO FIREBASE REPORTA ERROR DE PERMISOS O CONEXIÓN */}
+      {/* BANNER DE DIAGNÓSTICO FIREBASE */}
       {syncStatus === 'error' && syncError && (
-        <div className="max-w-[1440px] mx-auto px-3 sm:px-6 mt-3">
-          <div className="bg-rose-50 border border-rose-300 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
-            <div className="flex items-start gap-2.5">
-              <CloudOff className="w-5 h-5 text-[#E11D48] shrink-0 mt-0.5" />
+        <div className="max-w-[1440px] mx-auto px-2.5 sm:px-6 mt-3">
+          <div className="bg-rose-50 border border-rose-300 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2.5 text-xs">
+            <div className="flex items-start gap-2">
+              <CloudOff className="w-4 h-4 text-[#E11D48] shrink-0 mt-0.5" />
               <div>
                 <div className="font-extrabold text-[#E11D48]">
                   Alerta Nube Firebase: {syncError.short}
@@ -2780,12 +3323,12 @@ export default function App() {
                   {copiedRules ? (
                     <>
                       <Check className="w-3.5 h-3.5 text-[#059669]" />
-                      <span>¡Reglas copiadas!</span>
+                      <span>¡Copiadas!</span>
                     </>
                   ) : (
                     <>
                       <Copy className="w-3.5 h-3.5" />
-                      <span>Copiar reglas Firestore</span>
+                      <span>Copiar reglas</span>
                     </>
                   )}
                 </button>
@@ -2796,7 +3339,7 @@ export default function App() {
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-extrabold bg-[#E11D48] text-white hover:bg-rose-700 cursor-pointer"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
-                <span>Reintentar conexión</span>
+                <span>Reintentar</span>
               </button>
             </div>
           </div>
@@ -2804,21 +3347,21 @@ export default function App() {
       )}
 
       {/* CONTENEDOR CENTRAL */}
-      <div className="max-w-[1440px] mx-auto px-3 sm:px-6 mt-4">
+      <div className="max-w-[1440px] mx-auto px-2.5 sm:px-6 mt-3 sm:mt-4">
         {/* ====================================================================
             PESTAÑA 1: DASHBOARD EJECUTIVO
            ==================================================================== */}
         {activeTab === 'dashboard' && (
-          <div className="space-y-5">
+          <div className="space-y-4 sm:space-y-5">
             <div className="rounded-xl overflow-hidden shadow-sm border border-slate-200 bg-white">
-              <div className="bg-[#0F172A] text-white px-5 py-3.5">
-                <h1 className="text-lg sm:text-2xl font-extrabold tracking-wide uppercase">
+              <div className="bg-[#0F172A] text-white px-4 sm:px-5 py-3">
+                <h1 className="text-sm sm:text-2xl font-extrabold tracking-wide uppercase">
                   DASHBOARD EJECUTIVO · {config.zoneCode}
                   {activeStoreTitleSuffix}
                 </h1>
               </div>
 
-              <div className="bg-[#1E293B] text-slate-100 px-5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm">
+              <div className="bg-[#1E293B] text-slate-100 px-4 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm">
                 <div className="font-medium tracking-wide">
                   <span className="font-bold text-white">
                     {activeMonthName} {config.year}
@@ -2829,13 +3372,13 @@ export default function App() {
 
                 <div className="flex items-center gap-2">
                   <label htmlFor="cutoff-select" className="text-xs font-semibold text-slate-200">
-                    Día de corte:
+                    Corte:
                   </label>
                   <select
                     id="cutoff-select"
                     value={effectiveCutoffDay}
                     onChange={(e) => setCutoffDay(Number(e.target.value))}
-                    className="bg-white text-slate-950 font-bold text-xs px-2.5 py-1 rounded border border-slate-300 focus:outline-none cursor-pointer"
+                    className="bg-white text-slate-950 font-bold text-xs px-2 py-1 rounded border border-slate-300 focus:outline-none cursor-pointer"
                   >
                     {Array.from({ length: daysCount }, (_, i) => {
                       const d = i + 1;
@@ -2857,7 +3400,7 @@ export default function App() {
               </div>
 
               <div
-                className={`px-5 py-1.5 text-xs font-bold flex items-center justify-between border-b border-slate-200 ${
+                className={`px-4 sm:px-5 py-1.5 text-[11px] sm:text-xs font-bold flex flex-wrap items-center justify-between gap-1 border-b border-slate-200 ${
                   analytics.warnings.length === 0
                     ? 'bg-emerald-50 text-[#059669]'
                     : 'bg-rose-50 text-[#E11D48]'
@@ -2865,61 +3408,59 @@ export default function App() {
               >
                 <span>
                   {analytics.warnings.length === 0
-                    ? 'Controles: OK (FQ sin sensor de tráfico admitido en 0)'
-                    : `Controles: ${analytics.warnings.length} alerta(s) de captura detectada(s)`}
+                    ? 'Controles: OK (FQ sin tráfico admitido)'
+                    : `Controles: ${analytics.warnings.length} alerta(s) de captura`}
                 </span>
-                <span className="text-[11px] font-semibold text-slate-950">
-                  Cálculos acumulados del 01/{String(config.monthNum).padStart(2, '0')}/
-                  {config.year} al {cutoffDateFormatted}
+                <span className="text-[10.5px] sm:text-[11px] font-semibold text-slate-950">
+                  Acum. 01/{String(config.monthNum).padStart(2, '0')} al {cutoffDateFormatted}
                 </span>
               </div>
 
               {renderScopeFilterBar()}
             </div>
 
-            {/* COMPARATIVO DIRECTO: CON ACTIVACIONES VS SIN ACTIVACIONES */}
             {renderActivationComparisonCard()}
 
-            {/* BLOQUE 1 DE 6 KPI CARDS */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
-              <div className="bg-white rounded-xl p-3.5 border border-slate-200 shadow-xs">
+            {/* BLOQUE 1 DE 6 KPI CARDS (2 COLUMNAS EN CELULAR, 6 EN PC) */}
+            <div className="grid grid-cols-2 lg:grid-cols-6 gap-2.5 sm:gap-3">
+              <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs">
                 <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
                   PPTO ACUMULADO
                 </div>
-                <div className="text-2xl font-black text-slate-950 mt-1.5">
+                <div className="text-lg sm:text-2xl font-black text-slate-950 mt-1">
                   {fmtMillions(analytics.cumPptoCutoff, 1)}
                 </div>
-                <div className="text-xs text-slate-950 mt-1.5 font-medium">
-                  Ppto del mes:{' '}
+                <div className="text-[11px] sm:text-xs text-slate-950 mt-1 font-medium">
+                  Mes:{' '}
                   <span className="font-bold text-slate-950">
                     {fmtMillions(analytics.monthPpto, 1)}
                   </span>
                 </div>
               </div>
 
-              <div className="bg-white rounded-xl p-3.5 border border-slate-200 shadow-xs">
+              <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs">
                 <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
                   VENTA ACUMULADA
                 </div>
-                <div className="text-2xl font-black text-slate-950 mt-1.5">
+                <div className="text-lg sm:text-2xl font-black text-slate-950 mt-1">
                   {fmtMillions(analytics.cumSalesCutoff, 1)}
                 </div>
-                <div className="text-xs text-slate-950 mt-1.5 font-medium">
-                  Día de corte:{' '}
+                <div className="text-[11px] sm:text-xs text-slate-950 mt-1 font-medium">
+                  Día corte:{' '}
                   <span className="font-bold text-slate-950">
                     {fmtMillions(analytics.cutoffRow?.sales || 0, 2)}
                   </span>
                 </div>
               </div>
 
-              <div className="bg-white rounded-xl p-3.5 border border-slate-200 shadow-xs">
+              <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs">
                 <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
                   % CUMPLIMIENTO
                 </div>
-                <div className="text-2xl font-black text-slate-950 mt-1.5">
+                <div className="text-lg sm:text-2xl font-black text-slate-950 mt-1">
                   {fmtPct(analytics.cumCompliance, 1)}
                 </div>
-                <div className="text-xs text-slate-950 mt-1.5 font-medium">
+                <div className="text-[11px] sm:text-xs text-slate-950 mt-1 font-medium">
                   Del día:{' '}
                   <span className="font-bold text-slate-950">
                     {fmtPct(analytics.cutoffRow?.complianceDay || 0, 1)}
@@ -2927,19 +3468,19 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="bg-white rounded-xl p-3.5 border border-slate-200 shadow-xs">
+              <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs">
                 <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
-                  DEUDA (−) / COLCHÓN (+) VS PPTO
+                  DEUDA / COLCHÓN
                 </div>
                 <div
-                  className={`text-2xl font-black mt-1.5 ${getSignedTextColor(
+                  className={`text-lg sm:text-2xl font-black mt-1 ${getSignedTextColor(
                     analytics.cumDebt
                   )}`}
                 >
                   {fmtMillions(analytics.cumDebt, 1, true)}
                 </div>
-                <div className="text-xs text-slate-950 mt-1.5 font-medium">
-                  {(analytics.cutoffRow?.debtDay || 0) < 0 ? 'Deuda del día: ' : 'Colchón del día: '}
+                <div className="text-[11px] sm:text-xs text-slate-950 mt-1 font-medium">
+                  Día:{' '}
                   <span
                     className={`font-bold ${getSignedTextColor(analytics.cutoffRow?.debtDay || 0)}`}
                   >
@@ -2948,65 +3489,62 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="bg-white rounded-xl p-3.5 border border-slate-200 shadow-xs">
+              <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs">
                 <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
-                  VENTA PERDIDA (−) / A FAVOR (+) REAL
+                  VENTA PERDIDA REAL
                 </div>
                 <div
-                  className={`text-2xl font-black mt-1.5 ${getSignedTextColor(
+                  className={`text-lg sm:text-2xl font-black mt-1 ${getSignedTextColor(
                     analytics.impactAllThree
                   )}`}
                 >
                   {fmtMillions(analytics.impactAllThree, 1, true)}
                 </div>
-                <div className="text-xs text-slate-950 mt-1.5 font-medium">
+                <div className="text-[11px] sm:text-xs text-slate-950 mt-1 font-medium truncate">
                   {analytics.hasTrafficScope
-                    ? 'Neto Conv. (Q) + APF + PPF'
-                    : 'Neto APF + PPF (FQ sin tráfico)'}
+                    ? 'Neto Conv. + APF + PPF'
+                    : 'Neto APF + PPF (FQ)'}
                 </div>
               </div>
 
-              <div className="bg-white rounded-xl p-3.5 border border-slate-200 shadow-xs">
+              <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs">
                 <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
                   MAYOR PALANCA
                 </div>
                 <div
-                  className={`text-xl sm:text-2xl font-black mt-1.5 ${
+                  className={`text-base sm:text-2xl font-black mt-1 truncate ${
                     analytics.topLosingLever ? 'text-[#E11D48]' : 'text-slate-950'
                   }`}
                 >
-                  {analytics.topLosingLever ? analytics.topLosingLever.name : 'Todos en meta'}
+                  {analytics.topLosingLever ? analytics.topLosingLever.name : 'En meta'}
                 </div>
-                <div className="text-xs text-slate-950 mt-1.5 font-medium">
+                <div className="text-[11px] sm:text-xs text-slate-950 mt-1 font-medium truncate">
                   {analytics.topLosingLever ? (
-                    <span>
-                      Pérdida:{' '}
-                      <strong className="text-[#E11D48]">
-                        {fmtMillions(analytics.topLosingLever.impact, 1)}
-                      </strong>
-                    </span>
+                    <strong className="text-[#E11D48]">
+                      {fmtMillions(analytics.topLosingLever.impact, 1)}
+                    </strong>
                   ) : (
-                    'Sin venta perdida'
+                    'Sin pérdida'
                   )}
                 </div>
               </div>
             </div>
 
-            {/* BLOQUE 2 DE 6 KPI CARDS */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
-              <div className="bg-white rounded-xl p-3.5 border border-slate-200 shadow-xs">
+            {/* BLOQUE 2 DE 6 KPI CARDS (2 COLUMNAS EN CELULAR, 6 EN PC) */}
+            <div className="grid grid-cols-2 lg:grid-cols-6 gap-2.5 sm:gap-3">
+              <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs">
                 <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
-                  CONVERSIÓN {canalFilter === 'ALL' && storeFilter === 'ALL' ? '(SOLO Q)' : ''}
+                  CONVERSIÓN {canalFilter === 'ALL' && storeFilter === 'ALL' ? '(Q)' : ''}
                 </div>
-                <div className="text-2xl font-black text-slate-950 mt-1.5">
+                <div className="text-lg sm:text-2xl font-black text-slate-950 mt-1">
                   {analytics.hasTrafficScope ? fmtPct(analytics.cumConversion, 1) : 'N/A'}
                 </div>
-                <div className="text-xs mt-1.5 font-semibold min-h-[16px]">
+                <div className="text-[11px] sm:text-xs mt-1 font-semibold truncate">
                   {!analytics.hasTrafficScope ? (
-                    <span className="text-slate-600">FQ sin sensor de tráfico</span>
+                    <span className="text-slate-600">FQ sin sensor</span>
                   ) : analytics.cumTrafficCutoff > 0 && analytics.cumTicketsCutoff > 0 ? (
                     <span className={getSignedTextColor(analytics.impactConv)}>
-                      {analytics.impactConv < 0 ? '▼ Venta perdida ' : '▲ A favor '}
+                      {analytics.impactConv < 0 ? '▼ ' : '▲ '}
                       {fmtMillions(analytics.impactConv, 2, true)}
                     </span>
                   ) : (
@@ -3017,17 +3555,17 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="bg-white rounded-xl p-3.5 border border-slate-200 shadow-xs">
+              <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs">
                 <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
-                  APF (ART. POR FACTURA)
+                  APF (ART./FACT.)
                 </div>
-                <div className="text-2xl font-black text-slate-950 mt-1.5">
+                <div className="text-lg sm:text-2xl font-black text-slate-950 mt-1">
                   {fmtDec(analytics.cumAPF, 2)}
                 </div>
-                <div className="text-xs mt-1.5 font-semibold min-h-[16px]">
+                <div className="text-[11px] sm:text-xs mt-1 font-semibold truncate">
                   {analytics.cumTicketsCutoff > 0 && analytics.cumUnitsCutoff > 0 ? (
                     <span className={getSignedTextColor(analytics.impactAPF)}>
-                      {analytics.impactAPF < 0 ? '▼ Venta perdida ' : '▲ A favor '}
+                      {analytics.impactAPF < 0 ? '▼ ' : '▲ '}
                       {fmtMillions(analytics.impactAPF, 2, true)}
                     </span>
                   ) : (
@@ -3036,17 +3574,17 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="bg-white rounded-xl p-3.5 border border-slate-200 shadow-xs">
+              <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs">
                 <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
-                  PPF (PROM. POR FACTURA)
+                  PPF (TICKET PROM.)
                 </div>
-                <div className="text-2xl font-black text-slate-950 mt-1.5">
+                <div className="text-lg sm:text-2xl font-black text-slate-950 mt-1">
                   {analytics.cumTicketsCutoff > 0 ? fmtCOP(analytics.cumPPF) : '-'}
                 </div>
-                <div className="text-xs mt-1.5 font-semibold min-h-[16px]">
+                <div className="text-[11px] sm:text-xs mt-1 font-semibold truncate">
                   {analytics.cumTicketsCutoff > 0 && analytics.cumSalesCutoff > 0 ? (
                     <span className={getSignedTextColor(analytics.impactPPF)}>
-                      {analytics.impactPPF < 0 ? '▼ Venta perdida ' : '▲ A favor '}
+                      {analytics.impactPPF < 0 ? '▼ ' : '▲ '}
                       {fmtMillions(analytics.impactPPF, 2, true)}
                     </span>
                   ) : (
@@ -3055,91 +3593,100 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="bg-white rounded-xl p-3.5 border border-slate-200 shadow-xs">
+              <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs">
                 <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
-                  PPA (PRECIO POR ARTÍCULO)
+                  PPA (PRECIO/ART.)
                 </div>
-                <div className="text-2xl font-black text-slate-950 mt-1.5">
+                <div className="text-lg sm:text-2xl font-black text-slate-950 mt-1">
                   {analytics.cumUnitsCutoff > 0 ? fmtCOP(analytics.cumPPA) : '-'}
                 </div>
-                <div className="text-xs text-slate-950 mt-1.5 font-medium">
-                  Deseado:{' '}
+                <div className="text-[11px] sm:text-xs text-slate-950 mt-1 font-medium">
+                  Meta:{' '}
                   <span className="font-bold text-slate-950">
                     {fmtThousandsK(analytics.ppaTarget)}
                   </span>
                 </div>
               </div>
 
-              <div className="bg-white rounded-xl p-3.5 border border-slate-200 shadow-xs">
+              <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs">
                 <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
-                  TRÁFICO ACUMULADO
+                  TRÁFICO ACUM.
                 </div>
-                <div className="text-2xl font-black text-slate-950 mt-1.5">
+                <div className="text-lg sm:text-2xl font-black text-slate-950 mt-1">
                   {analytics.hasTrafficScope
                     ? fmtInt(analytics.cumTrafficCutoff, true)
-                    : 'Sin sensor'}
+                    : 'N/A'}
                 </div>
-                <div className="text-xs text-slate-950 mt-1.5 font-medium">
-                  {analytics.hasTrafficScope
-                    ? 'Visitas acumuladas (tiendas Q)'
-                    : 'FQ no registra conteo tráfico'}
+                <div className="text-[11px] sm:text-xs text-slate-950 mt-1 font-medium truncate">
+                  {analytics.hasTrafficScope ? 'Visitas (Q)' : 'Sin sensor FQ'}
                 </div>
               </div>
 
-              <div className="bg-white rounded-xl p-3.5 border border-slate-200 shadow-xs">
+              <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs">
                 <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
-                  FACTURAS ACUMULADAS
+                  FACTURAS ACUM.
                 </div>
-                <div className="text-2xl font-black text-slate-950 mt-1.5">
+                <div className="text-lg sm:text-2xl font-black text-slate-950 mt-1">
                   {fmtInt(analytics.cumTicketsCutoff, true)}
                 </div>
-                <div className="text-xs text-slate-950 mt-1.5 font-medium">
-                  Unidades:{' '}
+                <div className="text-[11px] sm:text-xs text-slate-950 mt-1 font-medium">
+                  Unds:{' '}
                   <span className="font-bold text-slate-950">
-                    {fmtInt(analytics.cumUnitsCutoff)}
+                    {fmtInt(analytics.cumUnitsCutoff, true)}
                   </span>
                 </div>
               </div>
             </div>
 
-            {/* PPTO VS VENTA POR DÍA */}
-            <div className="space-y-3">
-              <div className="bg-slate-200/80 text-[#0F172A] px-4 py-2 rounded-lg font-extrabold text-xs sm:text-sm uppercase tracking-wider border border-slate-300">
+            {/* EVOLUCIÓN DIARIA: CURVA SUAVE CON RELLENO DEGRADADO MODERNO */}
+            <div className="space-y-2.5 sm:space-y-3">
+              <div className="bg-slate-200/80 text-[#0F172A] px-3.5 sm:px-4 py-2 rounded-lg font-extrabold text-xs sm:text-sm uppercase tracking-wider border border-slate-300">
                 EVOLUCIÓN DIARIA: PRESUPUESTO VS VENTA POR DÍA ($)
               </div>
 
-              <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-                <h3 className="text-center text-base sm:text-lg font-extrabold text-slate-950 mb-4">
+              <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-sm">
+                <h3 className="text-center text-sm sm:text-lg font-extrabold text-slate-950 mb-3">
                   Ppto vs Venta por día ($M) · {activeMonthName} {config.year}
                 </h3>
-                <div className="h-[420px] w-full">
+                <div className="h-72 sm:h-[400px] w-full">
                   <ResponsiveContainer width="100%" height="100%">
-                    <BarChart
-                      data={analytics.daily}
-                      margin={{ top: 28, right: 16, left: 8, bottom: 26 }}
-                      barGap={3}
+                    <AreaChart
+                      data={dailyAreaSalesData}
+                      margin={{
+                        top: isMobile ? 14 : 28,
+                        right: isMobile ? 10 : 20,
+                        left: isMobile ? -4 : 8,
+                        bottom: 12,
+                      }}
                     >
                       <defs>
-                        <linearGradient id="gradPptoModern" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="0%" stopColor="#64748B" stopOpacity={0.95} />
-                          <stop offset="100%" stopColor="#94A3B8" stopOpacity={0.75} />
+                        <linearGradient id="gradPptoArea" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="5%" stopColor="#64748B" stopOpacity={0.22} />
+                          <stop offset="95%" stopColor="#94A3B8" stopOpacity={0.02} />
                         </linearGradient>
-                        <linearGradient id="gradSalesModern" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="0%" stopColor="#0284C7" stopOpacity={1} />
-                          <stop offset="100%" stopColor="#38BDF8" stopOpacity={0.85} />
+                        <linearGradient id="gradSalesArea" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="5%" stopColor="#0D9488" stopOpacity={0.38} />
+                          <stop offset="95%" stopColor="#0284C7" stopOpacity={0.03} />
                         </linearGradient>
                       </defs>
                       <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
                       <XAxis
-                        dataKey="day"
-                        tickFormatter={(d) => `${String(d).padStart(2, '0')}`}
-                        interval={0}
-                        tick={{ fill: '#09090B', fontSize: 11, fontWeight: 700 }}
+                        dataKey="dayLabel"
+                        interval={isMobile ? 4 : 0}
+                        tick={{
+                          fill: '#09090B',
+                          fontSize: isMobile ? 10 : 11,
+                          fontWeight: 700,
+                        }}
                       />
                       <YAxis
                         tickFormatter={(v) => `$${Math.round(v / 1_000_000)}M`}
-                        tick={{ fill: '#09090B', fontSize: 11, fontWeight: 600 }}
-                        width={52}
+                        tick={{
+                          fill: '#09090B',
+                          fontSize: isMobile ? 10 : 11,
+                          fontWeight: 600,
+                        }}
+                        width={isMobile ? 44 : 54}
                       />
                       <Tooltip
                         formatter={(val, name) => [fmtCOP(val), name]}
@@ -3155,49 +3702,72 @@ export default function App() {
                         }}
                         contentStyle={MODERN_TOOLTIP_STYLE}
                       />
-                      <Legend wrapperStyle={{ fontSize: '12px', paddingTop: '10px', fontWeight: 700 }} />
-                      <Bar
+                      <Legend
+                        wrapperStyle={{
+                          fontSize: isMobile ? '11px' : '12px',
+                          paddingTop: '8px',
+                          fontWeight: 700,
+                        }}
+                      />
+                      <Area
+                        type="monotone"
                         dataKey="ppto"
                         name="Ppto del día"
-                        fill="url(#gradPptoModern)"
-                        radius={[6, 6, 0, 0]}
+                        stroke="#64748B"
+                        strokeWidth={2}
+                        strokeDasharray="5 4"
+                        fill="url(#gradPptoArea)"
+                        dot={false}
                       />
-                      <Bar
-                        dataKey="sales"
+                      <Area
+                        type="monotone"
+                        dataKey="salesPlot"
                         name="Venta real"
-                        fill="url(#gradSalesModern)"
-                        radius={[6, 6, 0, 0]}
+                        stroke="#0D9488"
+                        strokeWidth={3}
+                        fill="url(#gradSalesArea)"
+                        connectNulls={false}
+                        dot={
+                          isMobile
+                            ? { r: 2.5, fill: '#0D9488', strokeWidth: 0 }
+                            : { r: 3.5, fill: '#0D9488', strokeWidth: 2, stroke: '#fff' }
+                        }
+                        activeDot={{ r: 6, strokeWidth: 2, stroke: '#fff' }}
                       >
-                        <LabelList
-                          dataKey="sales"
-                          position="top"
-                          offset={6}
-                          formatter={(v) => (v > 0 ? `${(v / 1_000_000).toFixed(1)}` : '')}
-                          style={{ fill: '#0F172A', fontSize: 10.5, fontWeight: 800 }}
-                        />
-                      </Bar>
-                    </BarChart>
+                        {!isMobile && (
+                          <LabelList
+                            dataKey="salesPlot"
+                            position="top"
+                            offset={8}
+                            formatter={(v) =>
+                              v && v > 0 ? `${(v / 1_000_000).toFixed(1)}` : ''
+                            }
+                            style={{ fill: '#0F172A', fontSize: 10, fontWeight: 800 }}
+                          />
+                        )}
+                      </Area>
+                    </AreaChart>
                   </ResponsiveContainer>
                 </div>
               </div>
             </div>
 
-            {/* CUMPLIMIENTO POR SEMANA Y POR EVENTO / ACTIVACIÓN */}
-            <div className="space-y-3">
-              <div className="bg-slate-200/80 text-[#0F172A] px-4 py-2 rounded-lg font-extrabold text-xs sm:text-sm uppercase tracking-wider border border-slate-300">
+            {/* CUMPLIMIENTO POR SEMANA Y POR ACTIVACIÓN / EVENTO */}
+            <div className="space-y-2.5 sm:space-y-3">
+              <div className="bg-slate-200/80 text-[#0F172A] px-3.5 sm:px-4 py-2 rounded-lg font-extrabold text-xs sm:text-sm uppercase tracking-wider border border-slate-300">
                 CUMPLIMIENTO POR SEMANA Y POR ACTIVACIÓN / EVENTO
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-                  <h3 className="text-center text-base font-extrabold text-slate-950 mb-3">
+                <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-sm">
+                  <h3 className="text-center text-sm sm:text-base font-extrabold text-slate-950 mb-3">
                     Ppto vs Venta por semana ($M)
                   </h3>
-                  <div className="h-80 w-full">
+                  <div className="h-72 sm:h-80 w-full">
                     <ResponsiveContainer width="100%" height="100%">
                       <BarChart
                         data={analytics.weeklySummary}
-                        margin={{ top: 28, right: 16, left: 4, bottom: 12 }}
+                        margin={{ top: 24, right: 12, left: isMobile ? -6 : 4, bottom: 12 }}
                         barGap={6}
                       >
                         <defs>
@@ -3213,47 +3783,61 @@ export default function App() {
                         <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
                         <XAxis
                           dataKey="label"
-                          tick={{ fill: '#09090B', fontSize: 11, fontWeight: 700 }}
+                          tick={{
+                            fill: '#09090B',
+                            fontSize: isMobile ? 9.5 : 11,
+                            fontWeight: 700,
+                          }}
                           interval={0}
                         />
                         <YAxis
                           tickFormatter={(v) => `$${v.toFixed(0)}M`}
-                          tick={{ fill: '#09090B', fontSize: 11, fontWeight: 600 }}
-                          width={50}
+                          tick={{
+                            fill: '#09090B',
+                            fontSize: isMobile ? 10 : 11,
+                            fontWeight: 600,
+                          }}
+                          width={isMobile ? 44 : 50}
                         />
                         <Tooltip
                           formatter={(val, name) => [`$${Number(val).toFixed(1)}M`, name]}
                           contentStyle={MODERN_TOOLTIP_STYLE}
                         />
-                        <Legend wrapperStyle={{ fontSize: '12px', paddingTop: '8px', fontWeight: 700 }} />
+                        <Legend wrapperStyle={{ fontSize: '11px', paddingTop: '6px', fontWeight: 700 }} />
                         <Bar
                           dataKey="pptoM"
                           name="Ppto ($M)"
                           fill="url(#gradWeekPpto)"
-                          maxBarSize={44}
+                          maxBarSize={42}
                           radius={[6, 6, 0, 0]}
                         >
-                          <LabelList
-                            dataKey="pptoM"
-                            position="top"
-                            offset={6}
-                            formatter={(v) => (v > 0 ? `$${v}M` : '')}
-                            style={{ fill: '#09090B', fontSize: 11, fontWeight: 700 }}
-                          />
+                          {!isMobile && (
+                            <LabelList
+                              dataKey="pptoM"
+                              position="top"
+                              offset={6}
+                              formatter={(v) => (v > 0 ? `$${v}M` : '')}
+                              style={{ fill: '#09090B', fontSize: 10.5, fontWeight: 700 }}
+                            />
+                          )}
                         </Bar>
                         <Bar
                           dataKey="salesM"
                           name="Venta ($M)"
                           fill="url(#gradWeekSales)"
-                          maxBarSize={44}
+                          maxBarSize={42}
                           radius={[6, 6, 0, 0]}
                         >
                           <LabelList
                             dataKey="salesM"
                             position="top"
-                            offset={6}
+                            offset={5}
                             formatter={(v) => (v > 0 ? `$${v}M` : '')}
-                            style={{ fill: '#0284C7', fontSize: 11, fontWeight: 800 }}
+                            style={{
+                              fill: '#0284C7',
+                              fontSize: isMobile ? 9.5 : 11,
+                              fontWeight: 800,
+                            }}
                           />
                         </Bar>
                       </BarChart>
@@ -3261,15 +3845,15 @@ export default function App() {
                   </div>
                 </div>
 
-                <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-                  <h3 className="text-center text-base font-extrabold text-slate-950 mb-3">
+                <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-sm">
+                  <h3 className="text-center text-sm sm:text-base font-extrabold text-slate-950 mb-3">
                     Ppto vs Venta por activación / evento ($M)
                   </h3>
-                  <div className="h-80 w-full">
+                  <div className="h-72 sm:h-80 w-full">
                     <ResponsiveContainer width="100%" height="100%">
                       <BarChart
                         data={analytics.eventSummary}
-                        margin={{ top: 28, right: 16, left: 4, bottom: 28 }}
+                        margin={{ top: 24, right: 12, left: isMobile ? -6 : 4, bottom: 26 }}
                         barGap={5}
                       >
                         <defs>
@@ -3285,50 +3869,54 @@ export default function App() {
                         <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
                         <XAxis
                           dataKey="event"
-                          tick={{ fill: '#09090B', fontSize: 10.5, fontWeight: 700 }}
+                          tick={{
+                            fill: '#09090B',
+                            fontSize: isMobile ? 9.5 : 10.5,
+                            fontWeight: 700,
+                          }}
                           interval={0}
-                          angle={-14}
+                          angle={-15}
                           textAnchor="end"
                           height={48}
                         />
                         <YAxis
                           tickFormatter={(v) => `$${v.toFixed(0)}M`}
-                          tick={{ fill: '#09090B', fontSize: 11, fontWeight: 600 }}
-                          width={50}
+                          tick={{
+                            fill: '#09090B',
+                            fontSize: isMobile ? 10 : 11,
+                            fontWeight: 600,
+                          }}
+                          width={isMobile ? 44 : 50}
                         />
                         <Tooltip
                           formatter={(val, name) => [`$${Number(val).toFixed(1)}M`, name]}
                           contentStyle={MODERN_TOOLTIP_STYLE}
                         />
-                        <Legend wrapperStyle={{ fontSize: '12px', paddingTop: '8px', fontWeight: 700 }} />
+                        <Legend wrapperStyle={{ fontSize: '11px', paddingTop: '6px', fontWeight: 700 }} />
                         <Bar
                           dataKey="pptoM"
                           name="Ppto ($M)"
                           fill="url(#gradEvPpto)"
-                          maxBarSize={40}
+                          maxBarSize={38}
                           radius={[6, 6, 0, 0]}
-                        >
-                          <LabelList
-                            dataKey="pptoM"
-                            position="top"
-                            offset={6}
-                            formatter={(v) => (v > 0 ? `$${v}M` : '')}
-                            style={{ fill: '#09090B', fontSize: 10.5, fontWeight: 700 }}
-                          />
-                        </Bar>
+                        />
                         <Bar
                           dataKey="salesM"
                           name="Venta ($M)"
                           fill="url(#gradEvSales)"
-                          maxBarSize={40}
+                          maxBarSize={38}
                           radius={[6, 6, 0, 0]}
                         >
                           <LabelList
                             dataKey="salesM"
                             position="top"
-                            offset={6}
+                            offset={5}
                             formatter={(v) => (v > 0 ? `$${v}M` : '')}
-                            style={{ fill: '#0D9488', fontSize: 10.5, fontWeight: 800 }}
+                            style={{
+                              fill: '#0D9488',
+                              fontSize: isMobile ? 9.5 : 10.5,
+                              fontWeight: 800,
+                            }}
                           />
                         </Bar>
                       </BarChart>
@@ -3338,50 +3926,60 @@ export default function App() {
               </div>
             </div>
 
-            {/* CURVAS DE TENDENCIA DIARIA: CADA GRÁFICO APARTE EN ANCHO COMPLETO */}
-            <div className="space-y-4">
-              <div className="bg-slate-200/80 text-[#0F172A] px-4 py-2 rounded-lg font-extrabold text-xs sm:text-sm uppercase tracking-wider border border-slate-300">
+            {/* CURVAS DE TENDENCIA DIARIA (CORTADAS EN DÍAS CON OPERACIÓN REAL) */}
+            <div className="space-y-3 sm:space-y-4">
+              <div className="bg-slate-200/80 text-[#0F172A] px-3.5 sm:px-4 py-2 rounded-lg font-extrabold text-xs sm:text-sm uppercase tracking-wider border border-slate-300">
                 COMPORTAMIENTO DIARIO DE KPIs (CURVA DE TENDENCIA)
               </div>
 
               <div className="grid grid-cols-1 gap-4">
                 {/* 1. CONVERSIÓN (%) */}
-                <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+                <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-sm">
                   <div className="flex flex-wrap items-center justify-center gap-2 mb-3">
-                    <h3 className="text-center text-base font-extrabold text-slate-950">
+                    <h3 className="text-center text-sm sm:text-base font-extrabold text-slate-950">
                       Tendencia diaria: Conversión (%)
                     </h3>
                     {!analytics.hasTrafficScope && (
                       <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-700 border border-slate-300">
-                        FQ no cuenta con sensor de tráfico
+                        FQ sin sensor de tráfico
                       </span>
                     )}
                   </div>
-                  <div className="h-80 w-full">
+                  <div className="h-64 sm:h-80 w-full">
                     <ResponsiveContainer width="100%" height="100%">
                       <AreaChart
-                        data={analytics.daily.map((d) => ({
-                          day: String(d.day).padStart(2, '0'),
-                          valor: Number(d.conversion.toFixed(1)),
-                        }))}
-                        margin={{ top: 26, right: 20, left: 4, bottom: 16 }}
+                        data={dailyTrendData}
+                        margin={{
+                          top: isMobile ? 12 : 26,
+                          right: isMobile ? 10 : 20,
+                          left: isMobile ? -6 : 4,
+                          bottom: 10,
+                        }}
                       >
                         <defs>
                           <linearGradient id="gradConvArea" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="5%" stopColor="#0F172A" stopOpacity={0.22} />
+                            <stop offset="5%" stopColor="#0F172A" stopOpacity={0.25} />
                             <stop offset="95%" stopColor="#0F172A" stopOpacity={0.01} />
                           </linearGradient>
                         </defs>
                         <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
                         <XAxis
                           dataKey="day"
-                          interval={0}
-                          tick={{ fill: '#09090B', fontSize: 11, fontWeight: 700 }}
+                          interval={isMobile ? 4 : 0}
+                          tick={{
+                            fill: '#09090B',
+                            fontSize: isMobile ? 10 : 11,
+                            fontWeight: 700,
+                          }}
                         />
                         <YAxis
                           tickFormatter={(v) => `${v}%`}
-                          tick={{ fill: '#09090B', fontSize: 11, fontWeight: 600 }}
-                          width={46}
+                          tick={{
+                            fill: '#09090B',
+                            fontSize: isMobile ? 10 : 11,
+                            fontWeight: 600,
+                          }}
+                          width={42}
                         />
                         <Tooltip
                           formatter={(v) => [`${v}%`, 'Conversión']}
@@ -3390,56 +3988,73 @@ export default function App() {
                         />
                         <Area
                           type="monotone"
-                          dataKey="valor"
+                          dataKey="conv"
                           name="Conversión (%)"
                           stroke="#0F172A"
                           strokeWidth={3}
                           fill="url(#gradConvArea)"
-                          dot={{ r: 4, fill: '#0F172A', strokeWidth: 2, stroke: '#fff' }}
+                          connectNulls={false}
+                          dot={
+                            isMobile
+                              ? { r: 2.5, fill: '#0F172A' }
+                              : { r: 4, fill: '#0F172A', strokeWidth: 2, stroke: '#fff' }
+                          }
                           activeDot={{ r: 6, strokeWidth: 3, stroke: '#fff' }}
                         >
-                          <LabelList
-                            dataKey="valor"
-                            position="top"
-                            offset={8}
-                            formatter={(v) => (v > 0 ? `${v}%` : '')}
-                            style={{ fill: '#09090B', fontSize: 10.5, fontWeight: 800 }}
-                          />
+                          {!isMobile && (
+                            <LabelList
+                              dataKey="conv"
+                              position="top"
+                              offset={8}
+                              formatter={(v) => (v !== null && v > 0 ? `${v}%` : '')}
+                              style={{ fill: '#09090B', fontSize: 10.5, fontWeight: 800 }}
+                            />
+                          )}
                         </Area>
                       </AreaChart>
                     </ResponsiveContainer>
                   </div>
                 </div>
 
-                {/* 2. APF (ARTÍCULOS POR FACTURA) */}
-                <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-                  <h3 className="text-center text-base font-extrabold text-slate-950 mb-3">
+                {/* 2. APF */}
+                <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-sm">
+                  <h3 className="text-center text-sm sm:text-base font-extrabold text-slate-950 mb-3">
                     Tendencia diaria: APF (Artículos por factura)
                   </h3>
-                  <div className="h-80 w-full">
+                  <div className="h-64 sm:h-80 w-full">
                     <ResponsiveContainer width="100%" height="100%">
                       <AreaChart
-                        data={analytics.daily.map((d) => ({
-                          day: String(d.day).padStart(2, '0'),
-                          valor: Number(d.apf.toFixed(2)),
-                        }))}
-                        margin={{ top: 26, right: 20, left: 4, bottom: 16 }}
+                        data={dailyTrendData}
+                        margin={{
+                          top: isMobile ? 12 : 26,
+                          right: isMobile ? 10 : 20,
+                          left: isMobile ? -8 : 4,
+                          bottom: 10,
+                        }}
                       >
                         <defs>
                           <linearGradient id="gradApfArea" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="5%" stopColor="#0284C7" stopOpacity={0.25} />
+                            <stop offset="5%" stopColor="#0284C7" stopOpacity={0.28} />
                             <stop offset="95%" stopColor="#0284C7" stopOpacity={0.01} />
                           </linearGradient>
                         </defs>
                         <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
                         <XAxis
                           dataKey="day"
-                          interval={0}
-                          tick={{ fill: '#09090B', fontSize: 11, fontWeight: 700 }}
+                          interval={isMobile ? 4 : 0}
+                          tick={{
+                            fill: '#09090B',
+                            fontSize: isMobile ? 10 : 11,
+                            fontWeight: 700,
+                          }}
                         />
                         <YAxis
-                          tick={{ fill: '#09090B', fontSize: 11, fontWeight: 600 }}
-                          width={46}
+                          tick={{
+                            fill: '#09090B',
+                            fontSize: isMobile ? 10 : 11,
+                            fontWeight: 600,
+                          }}
+                          width={40}
                         />
                         <Tooltip
                           formatter={(v) => [v, 'APF']}
@@ -3448,57 +4063,74 @@ export default function App() {
                         />
                         <Area
                           type="monotone"
-                          dataKey="valor"
+                          dataKey="apf"
                           name="APF"
                           stroke="#0284C7"
                           strokeWidth={3}
                           fill="url(#gradApfArea)"
-                          dot={{ r: 4, fill: '#0284C7', strokeWidth: 2, stroke: '#fff' }}
+                          connectNulls={false}
+                          dot={
+                            isMobile
+                              ? { r: 2.5, fill: '#0284C7' }
+                              : { r: 4, fill: '#0284C7', strokeWidth: 2, stroke: '#fff' }
+                          }
                           activeDot={{ r: 6, strokeWidth: 3, stroke: '#fff' }}
                         >
-                          <LabelList
-                            dataKey="valor"
-                            position="top"
-                            offset={8}
-                            formatter={(v) => (v > 0 ? v : '')}
-                            style={{ fill: '#09090B', fontSize: 10.5, fontWeight: 800 }}
-                          />
+                          {!isMobile && (
+                            <LabelList
+                              dataKey="apf"
+                              position="top"
+                              offset={8}
+                              formatter={(v) => (v !== null && v > 0 ? v : '')}
+                              style={{ fill: '#09090B', fontSize: 10.5, fontWeight: 800 }}
+                            />
+                          )}
                         </Area>
                       </AreaChart>
                     </ResponsiveContainer>
                   </div>
                 </div>
 
-                {/* 3. PPF (PROMEDIO POR FACTURA $) */}
-                <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-                  <h3 className="text-center text-base font-extrabold text-slate-950 mb-3">
+                {/* 3. PPF */}
+                <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-sm">
+                  <h3 className="text-center text-sm sm:text-base font-extrabold text-slate-950 mb-3">
                     Tendencia diaria: PPF (Promedio por factura $)
                   </h3>
-                  <div className="h-80 w-full">
+                  <div className="h-64 sm:h-80 w-full">
                     <ResponsiveContainer width="100%" height="100%">
                       <AreaChart
-                        data={analytics.daily.map((d) => ({
-                          day: String(d.day).padStart(2, '0'),
-                          valor: Math.round(d.ppf),
-                        }))}
-                        margin={{ top: 26, right: 20, left: 8, bottom: 16 }}
+                        data={dailyTrendData}
+                        margin={{
+                          top: isMobile ? 12 : 26,
+                          right: isMobile ? 10 : 20,
+                          left: isMobile ? -2 : 8,
+                          bottom: 10,
+                        }}
                       >
                         <defs>
                           <linearGradient id="gradPpfArea" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="5%" stopColor="#4F46E5" stopOpacity={0.25} />
+                            <stop offset="5%" stopColor="#4F46E5" stopOpacity={0.28} />
                             <stop offset="95%" stopColor="#4F46E5" stopOpacity={0.01} />
                           </linearGradient>
                         </defs>
                         <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
                         <XAxis
                           dataKey="day"
-                          interval={0}
-                          tick={{ fill: '#09090B', fontSize: 11, fontWeight: 700 }}
+                          interval={isMobile ? 4 : 0}
+                          tick={{
+                            fill: '#09090B',
+                            fontSize: isMobile ? 10 : 11,
+                            fontWeight: 700,
+                          }}
                         />
                         <YAxis
                           tickFormatter={(v) => `$${Math.round(v / 1000)}k`}
-                          tick={{ fill: '#09090B', fontSize: 11, fontWeight: 600 }}
-                          width={54}
+                          tick={{
+                            fill: '#09090B',
+                            fontSize: isMobile ? 10 : 11,
+                            fontWeight: 600,
+                          }}
+                          width={isMobile ? 48 : 54}
                         />
                         <Tooltip
                           formatter={(v) => [fmtCOP(v), 'PPF']}
@@ -3507,21 +4139,30 @@ export default function App() {
                         />
                         <Area
                           type="monotone"
-                          dataKey="valor"
+                          dataKey="ppf"
                           name="PPF ($)"
                           stroke="#4F46E5"
                           strokeWidth={3}
                           fill="url(#gradPpfArea)"
-                          dot={{ r: 4, fill: '#4F46E5', strokeWidth: 2, stroke: '#fff' }}
+                          connectNulls={false}
+                          dot={
+                            isMobile
+                              ? { r: 2.5, fill: '#4F46E5' }
+                              : { r: 4, fill: '#4F46E5', strokeWidth: 2, stroke: '#fff' }
+                          }
                           activeDot={{ r: 6, strokeWidth: 3, stroke: '#fff' }}
                         >
-                          <LabelList
-                            dataKey="valor"
-                            position="top"
-                            offset={8}
-                            formatter={(v) => (v > 0 ? `$${Math.round(v / 1000)}k` : '')}
-                            style={{ fill: '#09090B', fontSize: 10.5, fontWeight: 800 }}
-                          />
+                          {!isMobile && (
+                            <LabelList
+                              dataKey="ppf"
+                              position="top"
+                              offset={8}
+                              formatter={(v) =>
+                                v !== null && v > 0 ? `$${Math.round(v / 1000)}k` : ''
+                              }
+                              style={{ fill: '#09090B', fontSize: 10.5, fontWeight: 800 }}
+                            />
+                          )}
                         </Area>
                       </AreaChart>
                     </ResponsiveContainer>
@@ -3530,87 +4171,96 @@ export default function App() {
               </div>
             </div>
 
-            {/* VENTA PERDIDA REAL POR PALANCA Y SEMÁFORO */}
-            <div className="space-y-3">
-              <div className="bg-slate-200/80 text-[#0F172A] px-4 py-2 rounded-lg font-extrabold text-xs sm:text-sm uppercase tracking-wider border border-slate-300">
+            {/* VENTA PERDIDA REAL POR PALANCA Y SEMÁFORO (SIN ETIQUETAS PISADAS) */}
+            <div className="space-y-2.5 sm:space-y-3">
+              <div className="bg-slate-200/80 text-[#0F172A] px-3.5 sm:px-4 py-2 rounded-lg font-extrabold text-xs sm:text-sm uppercase tracking-wider border border-slate-300">
                 VENTA PERDIDA REAL POR PALANCA Y SEMÁFORO DE ZONA
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-                <div className="lg:col-span-6 bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-                  <h3 className="text-center text-base font-extrabold text-slate-950 mb-3">
-                    Venta perdida (−) / a favor (+) real por palanca ($M)
+                <div className="lg:col-span-6 bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-sm">
+                  <h3 className="text-center text-sm sm:text-base font-extrabold text-slate-950 mb-3">
+                    Venta perdida (−) / a favor (+) por palanca ($M)
                   </h3>
                   <div className="h-72 w-full">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <BarChart
-                        layout="vertical"
-                        data={[
-                          {
-                            name: 'Neto Palancas',
-                            val: Number((analytics.impactAllThree / 1_000_000).toFixed(2)),
-                          },
-                          {
-                            name: 'PPF',
-                            val: Number((analytics.impactPPF / 1_000_000).toFixed(2)),
-                          },
-                          {
-                            name: 'APF',
-                            val: Number((analytics.impactAPF / 1_000_000).toFixed(2)),
-                          },
-                          {
-                            name: analytics.hasTrafficScope
-                              ? 'Conversión (Q)'
-                              : 'Conv. (Sin sensor)',
-                            val: Number((analytics.impactConv / 1_000_000).toFixed(2)),
-                          },
-                        ]}
-                        margin={{ top: 10, right: 56, left: 20, bottom: 10 }}
-                      >
-                        <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" horizontal={false} />
-                        <XAxis type="number" tick={{ fill: '#09090B', fontSize: 11, fontWeight: 600 }} />
-                        <YAxis
-                          type="category"
-                          dataKey="name"
-                          tick={{ fontSize: 11.5, fontWeight: 700, fill: '#09090B' }}
-                          width={110}
-                        />
-                        <ReferenceLine x={0} stroke="#09090B" />
-                        <Tooltip
-                          formatter={(v) => [`$${Number(v).toFixed(2)}M`, 'Impacto ($M)']}
-                          contentStyle={MODERN_TOOLTIP_STYLE}
-                        />
-                        <Bar
-                          dataKey="val"
-                          name="Venta perdida (−) / a favor (+) ($M)"
-                          barSize={26}
-                          radius={[0, 6, 6, 0]}
-                        >
-                          <LabelList
-                            dataKey="val"
-                            position="right"
-                            offset={6}
-                            formatter={(v) => `${v > 0 ? '+' : ''}${v}M`}
-                            style={{ fill: '#09090B', fontSize: 11.5, fontWeight: 800 }}
-                          />
-                          {[
-                            analytics.impactAllThree,
-                            analytics.impactPPF,
-                            analytics.impactAPF,
-                            analytics.impactConv,
-                          ].map((v, idx) => (
-                            <Cell
-                              key={idx}
-                              fill={v < -0.01 ? '#E11D48' : v > 0.01 ? '#059669' : '#09090B'}
+                    {(() => {
+                      const leverBars = [
+                        {
+                          name: 'Neto',
+                          val: Number((analytics.impactAllThree / 1_000_000).toFixed(2)),
+                        },
+                        {
+                          name: 'PPF',
+                          val: Number((analytics.impactPPF / 1_000_000).toFixed(2)),
+                        },
+                        {
+                          name: 'APF',
+                          val: Number((analytics.impactAPF / 1_000_000).toFixed(2)),
+                        },
+                        {
+                          name: analytics.hasTrafficScope ? 'Conv. (Q)' : 'Conv. N/A',
+                          val: Number((analytics.impactConv / 1_000_000).toFixed(2)),
+                        },
+                      ];
+                      const domainX = getSignedDomain(
+                        leverBars.map((b) => b.val),
+                        4
+                      );
+                      return (
+                        <ResponsiveContainer width="100%" height="100%">
+                          <BarChart
+                            layout="vertical"
+                            data={leverBars}
+                            margin={{ top: 10, right: 16, left: 6, bottom: 10 }}
+                          >
+                            <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" horizontal={false} />
+                            <XAxis
+                              type="number"
+                              domain={domainX}
+                              tickFormatter={(v) => `${v}M`}
+                              tick={{ fill: '#09090B', fontSize: 10.5, fontWeight: 600 }}
                             />
-                          ))}
-                        </Bar>
-                      </BarChart>
-                    </ResponsiveContainer>
+                            <YAxis
+                              type="category"
+                              dataKey="name"
+                              tick={{
+                                fontSize: isMobile ? 10.5 : 11.5,
+                                fontWeight: 700,
+                                fill: '#09090B',
+                              }}
+                              width={isMobile ? 74 : 88}
+                            />
+                            <ReferenceLine x={0} stroke="#09090B" />
+                            <Tooltip
+                              formatter={(v) => [`$${Number(v).toFixed(2)}M`, 'Impacto ($M)']}
+                              contentStyle={MODERN_TOOLTIP_STYLE}
+                            />
+                            <Bar dataKey="val" barSize={24} radius={[4, 4, 4, 4]}>
+                              <LabelList
+                                dataKey="val"
+                                content={createSignedBarLabelRenderer('M', 1, isMobile)}
+                              />
+                              {leverBars.map((b, idx) => (
+                                <Cell
+                                  key={idx}
+                                  fill={
+                                    b.val < -0.01
+                                      ? '#E11D48'
+                                      : b.val > 0.01
+                                      ? '#059669'
+                                      : '#09090B'
+                                  }
+                                />
+                              ))}
+                            </Bar>
+                          </BarChart>
+                        </ResponsiveContainer>
+                      );
+                    })()}
                   </div>
                 </div>
 
-                <div className="lg:col-span-6 bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-between">
+                <div className="lg:col-span-6 bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-between">
                   <div className="overflow-x-auto">
                     <table className="w-full text-left border-collapse text-xs sm:text-sm">
                       <thead>
@@ -3687,65 +4337,65 @@ export default function App() {
                   </div>
 
                   <div className="mt-2 flex items-center justify-between text-xs text-slate-950">
-                    <span>Detalle diario por palanca y efecto PPA:</span>
+                    <span>Detalle diario y efecto PPA:</span>
                     <button
                       onClick={() => setActiveTab('perdida')}
                       className="text-[#0284C7] font-bold underline hover:text-sky-800 cursor-pointer"
                     >
-                      hoja Venta Perdida Real →
+                      hoja Venta Perdida →
                     </button>
                   </div>
                 </div>
               </div>
             </div>
 
-            {/* ESTE AÑO VS AÑO PASADO */}
-            <div className="space-y-3">
-              <div className="bg-slate-200/80 text-[#0F172A] px-4 py-2 rounded-lg font-extrabold text-xs sm:text-sm uppercase tracking-wider border border-slate-300">
-                ESTE AÑO VS AÑO PASADO (acumulado al corte · {activeScopeLabel})
+            {/* ESTE AÑO VS AÑO PASADO (CURVA MODERNA + ETIQUETAS NEGATIVAS SIN SOLAPARSE) */}
+            <div className="space-y-2.5 sm:space-y-3">
+              <div className="bg-slate-200/80 text-[#0F172A] px-3.5 sm:px-4 py-2 rounded-lg font-extrabold text-xs sm:text-sm uppercase tracking-wider border border-slate-300">
+                ESTE AÑO VS AÑO PASADO (al corte · {activeScopeLabel})
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
+              <div className="grid grid-cols-2 lg:grid-cols-6 gap-2.5 sm:gap-3">
                 <div className="bg-white rounded-xl p-3 border border-slate-200 shadow-xs">
                   <div className="text-[10px] font-extrabold uppercase text-slate-950">
-                    VENTA VS AÑO PASADO
+                    VENTA VS LY
                   </div>
                   <div
-                    className={`text-xl font-black mt-1 ${getSignedTextColor(
+                    className={`text-lg sm:text-xl font-black mt-1 ${getSignedTextColor(
                       analytics.varSalesYoY
                     )}`}
                   >
                     {fmtPct(analytics.varSalesYoY, 1, true)}
                   </div>
-                  <div className="text-[11px] text-slate-950 mt-1">
-                    Este año {fmtMillions(analytics.cumSalesCutoff, 1)} vs{' '}
+                  <div className="text-[11px] text-slate-950 mt-1 truncate">
+                    {fmtMillions(analytics.cumSalesCutoff, 1)} vs{' '}
                     {fmtMillions(analytics.lySalesCutoff, 1)}
                   </div>
                 </div>
 
                 <div className="bg-white rounded-xl p-3 border border-slate-200 shadow-xs">
                   <div className="text-[10px] font-extrabold uppercase text-slate-950">
-                    FACTURAS VS AÑO PASADO
+                    FACTURAS VS LY
                   </div>
                   <div
-                    className={`text-xl font-black mt-1 ${getSignedTextColor(
+                    className={`text-lg sm:text-xl font-black mt-1 ${getSignedTextColor(
                       analytics.varTicketsYoY
                     )}`}
                   >
                     {fmtPct(analytics.varTicketsYoY, 1, true)}
                   </div>
-                  <div className="text-[11px] text-slate-950 mt-1">
-                    Este año {fmtInt(analytics.cumTicketsCutoff)} vs{' '}
-                    {fmtInt(analytics.lyTicketsCutoff)}
+                  <div className="text-[11px] text-slate-950 mt-1 truncate">
+                    {fmtInt(analytics.cumTicketsCutoff, true)} vs{' '}
+                    {fmtInt(analytics.lyTicketsCutoff, true)}
                   </div>
                 </div>
 
                 <div className="bg-white rounded-xl p-3 border border-slate-200 shadow-xs">
                   <div className="text-[10px] font-extrabold uppercase text-slate-950">
-                    TRÁFICO VS AÑO PASADO
+                    TRÁFICO VS LY
                   </div>
                   <div
-                    className={`text-xl font-black mt-1 ${
+                    className={`text-lg sm:text-xl font-black mt-1 ${
                       analytics.hasTrafficScope
                         ? getSignedTextColor(analytics.varTrafficYoY)
                         : 'text-slate-600'
@@ -3755,21 +4405,22 @@ export default function App() {
                       ? fmtPct(analytics.varTrafficYoY, 1, true)
                       : 'N/A'}
                   </div>
-                  <div className="text-[11px] text-slate-950 mt-1">
+                  <div className="text-[11px] text-slate-950 mt-1 truncate">
                     {analytics.hasTrafficScope
-                      ? `Este año ${fmtInt(analytics.cumTrafficCutoff)} vs ${fmtInt(
-                          analytics.lyTrafficCutoff
+                      ? `${fmtInt(analytics.cumTrafficCutoff, true)} vs ${fmtInt(
+                          analytics.lyTrafficCutoff,
+                          true
                         )}`
-                      : 'FQ sin sensor tráfico'}
+                      : 'FQ sin sensor'}
                   </div>
                 </div>
 
                 <div className="bg-white rounded-xl p-3 border border-slate-200 shadow-xs">
                   <div className="text-[10px] font-extrabold uppercase text-slate-950">
-                    CONVERSIÓN VS AÑO PASADO
+                    CONVERSIÓN VS LY
                   </div>
                   <div
-                    className={`text-xl font-black mt-1 ${
+                    className={`text-lg sm:text-xl font-black mt-1 ${
                       analytics.hasTrafficScope
                         ? getSignedTextColor(analytics.varConvPP)
                         : 'text-slate-600'
@@ -3782,95 +4433,126 @@ export default function App() {
                         )} pp`
                       : 'N/A'}
                   </div>
-                  <div className="text-[11px] text-slate-950 mt-1">
+                  <div className="text-[11px] text-slate-950 mt-1 truncate">
                     {analytics.hasTrafficScope
-                      ? `Este año ${fmtPct(analytics.cumConversion, 1)} vs ${fmtPct(
+                      ? `${fmtPct(analytics.cumConversion, 1)} vs ${fmtPct(
                           analytics.lyConvCutoff,
                           1
                         )}`
-                      : 'FQ sin sensor tráfico'}
+                      : 'FQ sin sensor'}
                   </div>
                 </div>
 
                 <div className="bg-white rounded-xl p-3 border border-slate-200 shadow-xs">
                   <div className="text-[10px] font-extrabold uppercase text-slate-950">
-                    PPF VS AÑO PASADO
+                    PPF VS LY
                   </div>
                   <div
-                    className={`text-xl font-black mt-1 ${getSignedTextColor(
+                    className={`text-lg sm:text-xl font-black mt-1 ${getSignedTextColor(
                       analytics.varPPFYoY
                     )}`}
                   >
                     {fmtPct(analytics.varPPFYoY, 1, true)}
                   </div>
-                  <div className="text-[11px] text-slate-950 mt-1">
-                    {fmtCOP(analytics.cumPPF)} vs {fmtCOP(analytics.lyPPFCutoff)}
+                  <div className="text-[11px] text-slate-950 mt-1 truncate">
+                    {fmtThousandsK(analytics.cumPPF)} vs {fmtThousandsK(analytics.lyPPFCutoff)}
                   </div>
                 </div>
 
                 <div className="bg-white rounded-xl p-3 border border-slate-200 shadow-xs">
                   <div className="text-[10px] font-extrabold uppercase text-slate-950">
-                    APF VS AÑO PASADO
+                    APF VS LY
                   </div>
                   <div
-                    className={`text-xl font-black mt-1 ${getSignedTextColor(
+                    className={`text-lg sm:text-xl font-black mt-1 ${getSignedTextColor(
                       analytics.varAPFYoY
                     )}`}
                   >
                     {fmtPct(analytics.varAPFYoY, 1, true)}
                   </div>
-                  <div className="text-[11px] text-slate-950 mt-1">
-                    Este año {fmtDec(analytics.cumAPF, 2)} vs{' '}
-                    {fmtDec(analytics.lyAPFCutoff, 2)}
+                  <div className="text-[11px] text-slate-950 mt-1 truncate">
+                    {fmtDec(analytics.cumAPF, 2)} vs {fmtDec(analytics.lyAPFCutoff, 2)}
                   </div>
                 </div>
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-                  <h3 className="text-center text-base font-extrabold text-slate-950 mb-3">
+                <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-sm">
+                  <h3 className="text-center text-sm sm:text-base font-extrabold text-slate-950 mb-3">
                     Venta diaria: este año vs año pasado ($)
                   </h3>
-                  <div className="h-80 w-full">
+                  <div className="h-72 sm:h-80 w-full">
                     <ResponsiveContainer width="100%" height="100%">
-                      <BarChart
-                        data={analytics.daily.map((d) => ({
-                          day: String(d.day).padStart(2, '0'),
-                          Venta: d.sales,
-                          'Venta LY': d.salesLY,
-                        }))}
-                        margin={{ top: 20, right: 12, left: 8, bottom: 16 }}
-                        barGap={2}
+                      <AreaChart
+                        data={dailyAreaSalesData}
+                        margin={{ top: 14, right: 12, left: isMobile ? -4 : 8, bottom: 12 }}
                       >
+                        <defs>
+                          <linearGradient id="gradYoYCur" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="5%" stopColor="#0F172A" stopOpacity={0.28} />
+                            <stop offset="95%" stopColor="#0F172A" stopOpacity={0.02} />
+                          </linearGradient>
+                          <linearGradient id="gradYoYLY" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="5%" stopColor="#94A3B8" stopOpacity={0.22} />
+                            <stop offset="95%" stopColor="#94A3B8" stopOpacity={0.02} />
+                          </linearGradient>
+                        </defs>
                         <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
                         <XAxis
-                          dataKey="day"
-                          interval={1}
-                          tick={{ fill: '#09090B', fontSize: 11, fontWeight: 700 }}
+                          dataKey="dayLabel"
+                          interval={isMobile ? 4 : 1}
+                          tick={{
+                            fill: '#09090B',
+                            fontSize: isMobile ? 10 : 11,
+                            fontWeight: 700,
+                          }}
                         />
                         <YAxis
                           tickFormatter={(v) => `$${Math.round(v / 1_000_000)}M`}
-                          tick={{ fill: '#09090B', fontSize: 11, fontWeight: 600 }}
-                          width={50}
+                          tick={{
+                            fill: '#09090B',
+                            fontSize: isMobile ? 10 : 11,
+                            fontWeight: 600,
+                          }}
+                          width={isMobile ? 44 : 50}
                         />
                         <Tooltip
                           formatter={(v, n) => [fmtCOP(v), n]}
                           labelFormatter={(d) => `Día ${d} ${activeMonthShort}`}
                           contentStyle={MODERN_TOOLTIP_STYLE}
                         />
-                        <Legend wrapperStyle={{ fontSize: '12px', fontWeight: 700 }} />
-                        <Bar dataKey="Venta" fill="#0F172A" radius={[4, 4, 0, 0]} />
-                        <Bar dataKey="Venta LY" fill="#94A3B8" radius={[4, 4, 0, 0]} />
-                      </BarChart>
+                        <Legend wrapperStyle={{ fontSize: '11px', fontWeight: 700 }} />
+                        <Area
+                          type="monotone"
+                          dataKey="salesLYPlot"
+                          name="Venta LY"
+                          stroke="#94A3B8"
+                          strokeWidth={2}
+                          strokeDasharray="4 4"
+                          fill="url(#gradYoYLY)"
+                          connectNulls={false}
+                          dot={false}
+                        />
+                        <Area
+                          type="monotone"
+                          dataKey="salesPlot"
+                          name="Venta Actual"
+                          stroke="#0F172A"
+                          strokeWidth={2.8}
+                          fill="url(#gradYoYCur)"
+                          connectNulls={false}
+                          dot={isMobile ? false : { r: 3, fill: '#0F172A' }}
+                        />
+                      </AreaChart>
                     </ResponsiveContainer>
                   </div>
                 </div>
 
-                <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-                  <h3 className="text-center text-base font-extrabold text-slate-950 mb-3">
+                <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-sm">
+                  <h3 className="text-center text-sm sm:text-base font-extrabold text-slate-950 mb-3">
                     Variación % vs año pasado por indicador
                   </h3>
-                  <div className="h-80 w-full">
+                  <div className="h-72 sm:h-80 w-full">
                     {(() => {
                       const yoyData = [
                         { name: 'PPA', val: Number(analytics.varPPAYoY.toFixed(1)) },
@@ -3892,12 +4574,16 @@ export default function App() {
                         { name: 'Unidades', val: Number(analytics.varUnitsYoY.toFixed(1)) },
                         { name: 'Venta', val: Number(analytics.varSalesYoY.toFixed(1)) },
                       ];
+                      const yoyDomain = getSignedDomain(
+                        yoyData.map((d) => d.val),
+                        20
+                      );
                       return (
                         <ResponsiveContainer width="100%" height="100%">
                           <BarChart
                             layout="vertical"
                             data={yoyData}
-                            margin={{ top: 10, right: 54, left: 20, bottom: 10 }}
+                            margin={{ top: 10, right: 16, left: 4, bottom: 10 }}
                           >
                             <CartesianGrid
                               strokeDasharray="3 3"
@@ -3906,27 +4592,29 @@ export default function App() {
                             />
                             <XAxis
                               type="number"
+                              domain={yoyDomain}
                               tickFormatter={(v) => `${v}%`}
-                              tick={{ fill: '#09090B', fontSize: 11, fontWeight: 600 }}
+                              tick={{ fill: '#09090B', fontSize: 10, fontWeight: 600 }}
                             />
                             <YAxis
                               type="category"
                               dataKey="name"
-                              tick={{ fontSize: 11.5, fontWeight: 700, fill: '#09090B' }}
-                              width={82}
+                              tick={{
+                                fontSize: isMobile ? 10.5 : 11.5,
+                                fontWeight: 700,
+                                fill: '#09090B',
+                              }}
+                              width={isMobile ? 74 : 84}
                             />
                             <ReferenceLine x={0} stroke="#09090B" />
                             <Tooltip
                               formatter={(v) => [`${v}%`, 'Var. %']}
                               contentStyle={MODERN_TOOLTIP_STYLE}
                             />
-                            <Bar dataKey="val" name="Var. %" barSize={18} radius={[0, 6, 6, 0]}>
+                            <Bar dataKey="val" name="Var. %" barSize={18} radius={[4, 4, 4, 4]}>
                               <LabelList
                                 dataKey="val"
-                                position="right"
-                                offset={6}
-                                formatter={(v) => `${v > 0 ? '+' : ''}${v}%`}
-                                style={{ fill: '#09090B', fontSize: 11, fontWeight: 800 }}
+                                content={createSignedBarLabelRenderer('%', 1, isMobile)}
                               />
                               {yoyData.map((item, idx) => (
                                 <Cell
@@ -3951,47 +4639,47 @@ export default function App() {
             </div>
 
             {/* DESEMPEÑO POR TIENDA */}
-            <div className="space-y-4">
-              <div className="bg-slate-200/80 text-[#0F172A] px-4 py-2 rounded-lg font-extrabold text-xs sm:text-sm uppercase tracking-wider border border-slate-300">
+            <div className="space-y-3 sm:space-y-4">
+              <div className="bg-slate-200/80 text-[#0F172A] px-3.5 sm:px-4 py-2 rounded-lg font-extrabold text-xs sm:text-sm uppercase tracking-wider border border-slate-300">
                 DESEMPEÑO POR TIENDA · {activeCanalTitle}
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
+              <div className="grid grid-cols-2 lg:grid-cols-6 gap-2.5 sm:gap-3">
                 <div className="bg-white rounded-xl p-3 border border-slate-200 shadow-xs">
                   <div className="text-[10px] font-extrabold uppercase text-slate-950">
                     MEJOR VENTA
                   </div>
-                  <div className="text-sm font-black text-slate-950 mt-1 truncate">
+                  <div className="text-xs sm:text-sm font-black text-slate-950 mt-1 truncate">
                     {analytics.bestSalesStore ? analytics.bestSalesStore.name : '-'}
                   </div>
                   <div className="text-[11px] text-slate-950 mt-1">
-                    Venta: {fmtMillions(analytics.bestSalesStore?.sales || 0, 1)}
+                    {fmtMillions(analytics.bestSalesStore?.sales || 0, 1)}
                   </div>
                 </div>
 
                 <div className="bg-white rounded-xl p-3 border border-slate-200 shadow-xs">
                   <div className="text-[10px] font-extrabold uppercase text-slate-950">
-                    MEJOR CUMPLIMIENTO
+                    MEJOR CUMPL.
                   </div>
-                  <div className="text-sm font-black text-slate-950 mt-1 truncate">
+                  <div className="text-xs sm:text-sm font-black text-slate-950 mt-1 truncate">
                     {analytics.bestCompStore ? analytics.bestCompStore.name : '-'}
                   </div>
                   <div className="text-[11px] text-slate-950 mt-1">
-                    Cumple: {fmtPct(analytics.bestCompStore?.compliance || 0, 1)}
+                    {fmtPct(analytics.bestCompStore?.compliance || 0, 1)}
                   </div>
                 </div>
 
                 <div className="bg-white rounded-xl p-3 border border-slate-200 shadow-xs">
                   <div className="text-[10px] font-extrabold uppercase text-slate-950">
-                    MAYOR CONVERSIÓN (Q)
+                    MAYOR CONV. (Q)
                   </div>
-                  <div className="text-sm font-black text-slate-950 mt-1 truncate">
+                  <div className="text-xs sm:text-sm font-black text-slate-950 mt-1 truncate">
                     {analytics.bestConvStore ? analytics.bestConvStore.name : 'N/A (FQ)'}
                   </div>
                   <div className="text-[11px] text-slate-950 mt-1">
                     {analytics.bestConvStore
-                      ? `Conv: ${fmtPct(analytics.bestConvStore.conversion, 1)}`
-                      : 'Sin sensor tráfico'}
+                      ? fmtPct(analytics.bestConvStore.conversion, 1)
+                      : 'Sin sensor'}
                   </div>
                 </div>
 
@@ -3999,42 +4687,42 @@ export default function App() {
                   <div className="text-[10px] font-extrabold uppercase text-slate-950">
                     MAYOR PPF
                   </div>
-                  <div className="text-sm font-black text-slate-950 mt-1 truncate">
+                  <div className="text-xs sm:text-sm font-black text-slate-950 mt-1 truncate">
                     {analytics.bestPPFStore ? analytics.bestPPFStore.name : '-'}
                   </div>
                   <div className="text-[11px] text-slate-950 mt-1">
-                    PPF: {fmtCOP(analytics.bestPPFStore?.ppf || 0)}
+                    {fmtCOP(analytics.bestPPFStore?.ppf || 0)}
                   </div>
                 </div>
 
                 <div className="bg-white rounded-xl p-3 border border-slate-200 shadow-xs">
                   <div className="text-[10px] font-extrabold uppercase text-slate-950">
-                    TIENDAS CON VENTA
+                    CON VENTA
                   </div>
-                  <div className="text-xl font-black text-slate-950 mt-1">
+                  <div className="text-lg sm:text-xl font-black text-slate-950 mt-1">
                     {analytics.storesWithSales.length}
                   </div>
                   <div className="text-[11px] text-slate-950 mt-1">
-                    de {visibleStores.length} tiendas filtradas
+                    de {visibleStores.length} tiendas
                   </div>
                 </div>
 
                 <div className="bg-white rounded-xl p-3 border border-slate-200 shadow-xs">
                   <div className="text-[10px] font-extrabold uppercase text-slate-950">
-                    VENTA PROMEDIO POR TIENDA
+                    PROM. / TIENDA
                   </div>
-                  <div className="text-xl font-black text-slate-950 mt-1">
+                  <div className="text-lg sm:text-xl font-black text-slate-950 mt-1">
                     {fmtMillions(analytics.avgSalesPerStore, 1)}
                   </div>
-                  <div className="text-[11px] text-slate-950 mt-1">Acumulado al corte</div>
+                  <div className="text-[11px] text-slate-950 mt-1">Al corte</div>
                 </div>
               </div>
 
-              <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-                <h3 className="text-center text-base font-extrabold text-slate-950 mb-3">
+              <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-sm">
+                <h3 className="text-center text-sm sm:text-base font-extrabold text-slate-950 mb-3">
                   Ppto vs Venta por tienda ($M)
                 </h3>
-                <div className="h-[420px] w-full">
+                <div className="h-80 sm:h-[420px] w-full">
                   <ResponsiveContainer width="100%" height="100%">
                     <BarChart
                       data={analytics.storesList.map((s) => ({
@@ -4042,7 +4730,12 @@ export default function App() {
                         pptoM: Number((s.ppto / 1_000_000).toFixed(1)),
                         salesM: Number((s.sales / 1_000_000).toFixed(1)),
                       }))}
-                      margin={{ top: 28, right: 16, left: 10, bottom: 56 }}
+                      margin={{
+                        top: 24,
+                        right: 12,
+                        left: isMobile ? -4 : 10,
+                        bottom: isMobile ? 48 : 56,
+                      }}
                       barGap={4}
                     >
                       <defs>
@@ -4058,57 +4751,67 @@ export default function App() {
                       <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
                       <XAxis
                         dataKey="name"
-                        angle={-25}
+                        angle={-30}
                         textAnchor="end"
                         interval={0}
-                        height={66}
-                        tick={{ fontSize: 10.5, fontWeight: 700, fill: '#09090B' }}
+                        height={isMobile ? 56 : 66}
+                        tick={{
+                          fontSize: isMobile ? 9 : 10.5,
+                          fontWeight: 700,
+                          fill: '#09090B',
+                        }}
                       />
                       <YAxis
                         tickFormatter={(v) => `$${v}M`}
-                        tick={{ fontSize: 11, fill: '#09090B', fontWeight: 600 }}
-                        width={52}
+                        tick={{
+                          fontSize: isMobile ? 10 : 11,
+                          fill: '#09090B',
+                          fontWeight: 600,
+                        }}
+                        width={isMobile ? 44 : 52}
                       />
                       <Tooltip
                         formatter={(v, n) => [`$${Number(v).toFixed(1)}M`, n]}
                         contentStyle={MODERN_TOOLTIP_STYLE}
                       />
-                      <Legend wrapperStyle={{ fontSize: '12px', fontWeight: 700 }} />
+                      <Legend wrapperStyle={{ fontSize: '11px', fontWeight: 700 }} />
                       <Bar
                         dataKey="pptoM"
-                        name="Ppto acumulado ($M)"
+                        name="Ppto acum. ($M)"
                         fill="url(#gradStorePpto)"
                         maxBarSize={36}
                         radius={[6, 6, 0, 0]}
                       />
                       <Bar
                         dataKey="salesM"
-                        name="Venta acumulada ($M)"
+                        name="Venta acum. ($M)"
                         fill="url(#gradStoreSales)"
                         maxBarSize={36}
                         radius={[6, 6, 0, 0]}
                       >
-                        <LabelList
-                          dataKey="salesM"
-                          position="top"
-                          offset={6}
-                          formatter={(v) => (v > 0 ? `$${v}M` : '')}
-                          style={{ fill: '#0284C7', fontSize: 10.5, fontWeight: 800 }}
-                        />
+                        {!isMobile && (
+                          <LabelList
+                            dataKey="salesM"
+                            position="top"
+                            offset={6}
+                            formatter={(v) => (v > 0 ? `$${v}M` : '')}
+                            style={{ fill: '#0284C7', fontSize: 10.5, fontWeight: 800 }}
+                          />
+                        )}
                       </Bar>
                     </BarChart>
                   </ResponsiveContainer>
                 </div>
               </div>
 
-              <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3">
+              <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-base font-extrabold text-slate-950">
+                  <h3 className="text-sm sm:text-base font-extrabold text-slate-950">
                     Ranking de tiendas por indicador
                   </h3>
                   <div className="flex items-center gap-2">
                     <span className="text-xs font-extrabold text-slate-950">Indicador ►</span>
-                    <div className="bg-sky-50 border border-sky-200 rounded-lg px-3 py-1">
+                    <div className="bg-sky-50 border border-sky-200 rounded-lg px-2.5 py-1">
                       <select
                         value={rankingIndicator}
                         onChange={(e) => setRankingIndicator(e.target.value)}
@@ -4127,7 +4830,7 @@ export default function App() {
                   </div>
                 </div>
 
-                <div className="h-[460px] w-full">
+                <div className="h-[420px] sm:h-[460px] w-full">
                   {(() => {
                     const extractVal = (s) => {
                       switch (rankingIndicator) {
@@ -4160,20 +4863,31 @@ export default function App() {
 
                     const rankingData = [...baseRankingList]
                       .map((s) => ({
-                        name: `[${s.canal}] ${s.name}`,
+                        name: isMobile ? s.name : `[${s.canal}] ${s.name}`,
                         valor: extractVal(s),
                       }))
                       .sort((a, b) => b.valor - a.valor);
 
                     const isSignedMetric =
                       rankingIndicator === 'debt' || rankingIndicator === 'varSalesYoY';
+                    const rankDomain = isSignedMetric
+                      ? getSignedDomain(
+                          rankingData.map((r) => r.valor),
+                          10
+                        )
+                      : [0, 'auto'];
 
                     return (
                       <ResponsiveContainer width="100%" height="100%">
                         <BarChart
                           layout="vertical"
                           data={rankingData}
-                          margin={{ top: 8, right: 60, left: 10, bottom: 8 }}
+                          margin={{
+                            top: 8,
+                            right: isSignedMetric ? 18 : 48,
+                            left: 4,
+                            bottom: 8,
+                          }}
                         >
                           <CartesianGrid
                             strokeDasharray="3 3"
@@ -4182,28 +4896,49 @@ export default function App() {
                           />
                           <XAxis
                             type="number"
-                            tick={{ fontSize: 11, fill: '#09090B', fontWeight: 600 }}
+                            domain={rankDomain}
+                            tick={{ fontSize: 10.5, fill: '#09090B', fontWeight: 600 }}
                           />
                           <YAxis
                             type="category"
                             dataKey="name"
-                            width={185}
+                            width={isMobile ? 92 : 175}
                             interval={0}
-                            tick={{ fontSize: 11, fontWeight: 700, fill: '#09090B' }}
+                            tick={{
+                              fontSize: isMobile ? 10 : 11,
+                              fontWeight: 700,
+                              fill: '#09090B',
+                            }}
                           />
+                          {isSignedMetric && <ReferenceLine x={0} stroke="#09090B" />}
                           <Tooltip contentStyle={MODERN_TOOLTIP_STYLE} />
                           <Bar
                             dataKey="valor"
                             name={`Valor · ${rankingIndicator.toUpperCase()}`}
                             barSize={18}
-                            radius={[0, 6, 6, 0]}
+                            radius={[4, 4, 4, 4]}
                           >
-                            <LabelList
-                              dataKey="valor"
-                              position="right"
-                              offset={6}
-                              style={{ fill: '#09090B', fontSize: 11, fontWeight: 800 }}
-                            />
+                            {isSignedMetric ? (
+                              <LabelList
+                                dataKey="valor"
+                                content={createSignedBarLabelRenderer(
+                                  rankingIndicator === 'debt' ? 'M' : '%',
+                                  1,
+                                  isMobile
+                                )}
+                              />
+                            ) : (
+                              <LabelList
+                                dataKey="valor"
+                                position="right"
+                                offset={6}
+                                style={{
+                                  fill: '#09090B',
+                                  fontSize: isMobile ? 10 : 11,
+                                  fontWeight: 800,
+                                }}
+                              />
+                            )}
                             {rankingData.map((row, idx) => (
                               <Cell
                                 key={idx}
@@ -4232,21 +4967,21 @@ export default function App() {
             PESTAÑA 2: RESUMEN ZONA
            ==================================================================== */}
         {activeTab === 'resumen' && (
-          <div className="space-y-6">
+          <div className="space-y-4 sm:space-y-6">
             <div className="rounded-xl overflow-hidden border border-slate-200 bg-white shadow-xs">
-              <div className="bg-[#0F172A] text-white px-5 py-4 flex flex-wrap items-center justify-between gap-2">
+              <div className="bg-[#0F172A] text-white px-4 sm:px-5 py-3.5 flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h2 className="text-lg font-extrabold uppercase">
+                  <h2 className="text-base sm:text-lg font-extrabold uppercase">
                     RESUMEN ZONA · {activeMonthName} {config.year}
                     {activeStoreTitleSuffix}
                   </h2>
-                  <p className="text-xs text-slate-200">
+                  <p className="text-[11px] sm:text-xs text-slate-200">
                     Corte al {cutoffDateFormatted} · Vista: {activeScopeLabel} ·{' '}
                     {getActivationFilterLabel()}
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
-                  <span className="text-xs font-semibold text-slate-200">Día de corte:</span>
+                  <span className="text-xs font-semibold text-slate-200">Corte:</span>
                   <select
                     value={effectiveCutoffDay}
                     onChange={(e) => setCutoffDay(Number(e.target.value))}
@@ -4266,157 +5001,163 @@ export default function App() {
 
             {renderActivationComparisonCard()}
 
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
               <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
                 <div className="bg-slate-200/80 text-[#0F172A] px-4 py-2.5 font-extrabold text-xs uppercase">
                   CORTE Y ACUMULADO DEL MES ({activeScopeLabel})
                 </div>
-                <table className="w-full text-sm border-collapse">
-                  <tbody className="divide-y divide-slate-200">
-                    {[
-                      { label: 'Ppto del mes (filtro) ($)', val: fmtCOP(analytics.monthPpto), cls: 'text-slate-950' },
-                      { label: 'Ppto acumulado al corte ($)', val: fmtCOP(analytics.cumPptoCutoff), cls: 'text-slate-950' },
-                      { label: 'Venta acumulada al corte ($)', val: fmtCOP(analytics.cumSalesCutoff), cls: 'text-slate-950' },
-                      { label: '% Cumplimiento acumulado', val: fmtPct(analytics.cumCompliance, 1), cls: 'text-slate-950' },
-                      {
-                        label: 'Deuda (−) / Colchón (+) acumulado ($)',
-                        val: fmtCOP(analytics.cumDebt),
-                        cls: getSignedTextColor(analytics.cumDebt),
-                      },
-                      { label: 'Ppto del día de corte ($)', val: fmtCOP(analytics.cutoffRow?.ppto || 0), cls: 'text-slate-950' },
-                      { label: 'Venta del día de corte ($)', val: fmtCOP(analytics.cutoffRow?.sales || 0), cls: 'text-slate-950' },
-                      { label: 'Unidades acumuladas', val: fmtInt(analytics.cumUnitsCutoff), cls: 'text-slate-950' },
-                      { label: 'Facturas acumuladas', val: fmtInt(analytics.cumTicketsCutoff), cls: 'text-slate-950' },
-                      {
-                        label: 'Tráfico acumulado',
-                        val: analytics.hasTrafficScope
-                          ? fmtInt(analytics.cumTrafficCutoff)
-                          : 'N/A (FQ sin sensor)',
-                        cls: 'text-slate-950',
-                      },
-                      {
-                        label: 'Conversión (%)',
-                        val: analytics.hasTrafficScope
-                          ? fmtPct(analytics.cumConversion, 2)
-                          : 'N/A (FQ sin sensor)',
-                        cls: 'text-slate-950',
-                      },
-                      { label: 'APF (Artículos por factura)', val: fmtDec(analytics.cumAPF, 2), cls: 'text-slate-950' },
-                      { label: 'PPF (Promedio por factura)', val: fmtCOP(analytics.cumPPF), cls: 'text-slate-950' },
-                      { label: 'PPA (Precio por artículo)', val: fmtCOP(analytics.cumPPA), cls: 'text-slate-950' },
-                      {
-                        label: 'Venta perdida (−) / A favor (+) (Neto Palancas)',
-                        val: fmtCOP(analytics.impactAllThree),
-                        cls: getSignedTextColor(analytics.impactAllThree),
-                      },
-                    ].map((row, i) => (
-                      <tr key={i} className="hover:bg-slate-50">
-                        <td className="py-2 px-4 font-semibold text-slate-950">{row.label}</td>
-                        <td className={`py-2 px-4 text-right font-extrabold ${row.cls}`}>{row.val}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs sm:text-sm border-collapse">
+                    <tbody className="divide-y divide-slate-200">
+                      {[
+                        { label: 'Ppto del mes (filtro) ($)', val: fmtCOP(analytics.monthPpto), cls: 'text-slate-950' },
+                        { label: 'Ppto acumulado al corte ($)', val: fmtCOP(analytics.cumPptoCutoff), cls: 'text-slate-950' },
+                        { label: 'Venta acumulada al corte ($)', val: fmtCOP(analytics.cumSalesCutoff), cls: 'text-slate-950' },
+                        { label: '% Cumplimiento acumulado', val: fmtPct(analytics.cumCompliance, 1), cls: 'text-slate-950' },
+                        {
+                          label: 'Deuda (−) / Colchón (+) acumulado ($)',
+                          val: fmtCOP(analytics.cumDebt),
+                          cls: getSignedTextColor(analytics.cumDebt),
+                        },
+                        { label: 'Ppto del día de corte ($)', val: fmtCOP(analytics.cutoffRow?.ppto || 0), cls: 'text-slate-950' },
+                        { label: 'Venta del día de corte ($)', val: fmtCOP(analytics.cutoffRow?.sales || 0), cls: 'text-slate-950' },
+                        { label: 'Unidades acumuladas', val: fmtInt(analytics.cumUnitsCutoff), cls: 'text-slate-950' },
+                        { label: 'Facturas acumuladas', val: fmtInt(analytics.cumTicketsCutoff), cls: 'text-slate-950' },
+                        {
+                          label: 'Tráfico acumulado',
+                          val: analytics.hasTrafficScope
+                            ? fmtInt(analytics.cumTrafficCutoff)
+                            : 'N/A (FQ sin sensor)',
+                          cls: 'text-slate-950',
+                        },
+                        {
+                          label: 'Conversión (%)',
+                          val: analytics.hasTrafficScope
+                            ? fmtPct(analytics.cumConversion, 2)
+                            : 'N/A (FQ sin sensor)',
+                          cls: 'text-slate-950',
+                        },
+                        { label: 'APF (Artículos por factura)', val: fmtDec(analytics.cumAPF, 2), cls: 'text-slate-950' },
+                        { label: 'PPF (Promedio por factura)', val: fmtCOP(analytics.cumPPF), cls: 'text-slate-950' },
+                        { label: 'PPA (Precio por artículo)', val: fmtCOP(analytics.cumPPA), cls: 'text-slate-950' },
+                        {
+                          label: 'Venta perdida (−) / A favor (+) (Neto Palancas)',
+                          val: fmtCOP(analytics.impactAllThree),
+                          cls: getSignedTextColor(analytics.impactAllThree),
+                        },
+                      ].map((row, i) => (
+                        <tr key={i} className="hover:bg-slate-50">
+                          <td className="py-2 px-3 sm:px-4 font-semibold text-slate-950">{row.label}</td>
+                          <td className={`py-2 px-3 sm:px-4 text-right font-extrabold whitespace-nowrap ${row.cls}`}>
+                            {row.val}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
 
               <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
                 <div className="bg-slate-200/80 text-[#0F172A] px-4 py-2.5 font-extrabold text-xs uppercase">
                   ESTE AÑO VS AÑO PASADO ({activeScopeLabel})
                 </div>
-                <table className="w-full text-sm border-collapse">
-                  <thead>
-                    <tr className="bg-slate-100 text-xs font-bold text-slate-950 border-b border-slate-200">
-                      <th className="py-2 px-4 text-left">Indicador</th>
-                      <th className="py-2 px-3 text-right">Este Año</th>
-                      <th className="py-2 px-3 text-right">Año Pasado</th>
-                      <th className="py-2 px-4 text-right">Variación</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200">
-                    <tr>
-                      <td className="py-2.5 px-4 font-semibold text-slate-950">Venta ($)</td>
-                      <td className="py-2.5 px-3 text-right font-bold text-slate-950">{fmtCOP(analytics.cumSalesCutoff)}</td>
-                      <td className="py-2.5 px-3 text-right text-slate-950">{fmtCOP(analytics.lySalesCutoff)}</td>
-                      <td className={`py-2.5 px-4 text-right font-extrabold ${getSignedTextColor(analytics.varSalesYoY)}`}>{fmtPct(analytics.varSalesYoY, 1, true)}</td>
-                    </tr>
-                    <tr>
-                      <td className="py-2.5 px-4 font-semibold text-slate-950">Unidades (#)</td>
-                      <td className="py-2.5 px-3 text-right font-bold text-slate-950">{fmtInt(analytics.cumUnitsCutoff)}</td>
-                      <td className="py-2.5 px-3 text-right text-slate-950">{fmtInt(analytics.lyUnitsCutoff)}</td>
-                      <td className={`py-2.5 px-4 text-right font-extrabold ${getSignedTextColor(analytics.varUnitsYoY)}`}>{fmtPct(analytics.varUnitsYoY, 1, true)}</td>
-                    </tr>
-                    <tr>
-                      <td className="py-2.5 px-4 font-semibold text-slate-950">Facturas (#)</td>
-                      <td className="py-2.5 px-3 text-right font-bold text-slate-950">{fmtInt(analytics.cumTicketsCutoff)}</td>
-                      <td className="py-2.5 px-3 text-right text-slate-950">{fmtInt(analytics.lyTicketsCutoff)}</td>
-                      <td className={`py-2.5 px-4 text-right font-extrabold ${getSignedTextColor(analytics.varTicketsYoY)}`}>{fmtPct(analytics.varTicketsYoY, 1, true)}</td>
-                    </tr>
-                    <tr>
-                      <td className="py-2.5 px-4 font-semibold text-slate-950">Tráfico (#)</td>
-                      <td className="py-2.5 px-3 text-right font-bold text-slate-950">
-                        {analytics.hasTrafficScope ? fmtInt(analytics.cumTrafficCutoff) : 'N/A'}
-                      </td>
-                      <td className="py-2.5 px-3 text-right text-slate-950">
-                        {analytics.hasTrafficScope ? fmtInt(analytics.lyTrafficCutoff) : 'N/A'}
-                      </td>
-                      <td
-                        className={`py-2.5 px-4 text-right font-extrabold ${
-                          analytics.hasTrafficScope
-                            ? getSignedTextColor(analytics.varTrafficYoY)
-                            : 'text-slate-600'
-                        }`}
-                      >
-                        {analytics.hasTrafficScope ? fmtPct(analytics.varTrafficYoY, 1, true) : 'N/A'}
-                      </td>
-                    </tr>
-                    <tr>
-                      <td className="py-2.5 px-4 font-semibold text-slate-950">Conversión (%)</td>
-                      <td className="py-2.5 px-3 text-right font-bold text-slate-950">
-                        {analytics.hasTrafficScope ? fmtPct(analytics.cumConversion, 1) : 'N/A'}
-                      </td>
-                      <td className="py-2.5 px-3 text-right text-slate-950">
-                        {analytics.hasTrafficScope ? fmtPct(analytics.lyConvCutoff, 1) : 'N/A'}
-                      </td>
-                      <td
-                        className={`py-2.5 px-4 text-right font-extrabold ${
-                          analytics.hasTrafficScope
-                            ? getSignedTextColor(analytics.varConvPP)
-                            : 'text-slate-600'
-                        }`}
-                      >
-                        {analytics.hasTrafficScope
-                          ? `${analytics.varConvPP > 0 ? '+' : ''}${fmtDec(analytics.varConvPP, 1)} pp`
-                          : 'N/A'}
-                      </td>
-                    </tr>
-                    <tr>
-                      <td className="py-2.5 px-4 font-semibold text-slate-950">APF</td>
-                      <td className="py-2.5 px-3 text-right font-bold text-slate-950">{fmtDec(analytics.cumAPF, 2)}</td>
-                      <td className="py-2.5 px-3 text-right text-slate-950">{fmtDec(analytics.lyAPFCutoff, 2)}</td>
-                      <td className={`py-2.5 px-4 text-right font-extrabold ${getSignedTextColor(analytics.varAPFYoY)}`}>{fmtPct(analytics.varAPFYoY, 1, true)}</td>
-                    </tr>
-                    <tr>
-                      <td className="py-2.5 px-4 font-semibold text-slate-950">PPF ($)</td>
-                      <td className="py-2.5 px-3 text-right font-bold text-slate-950">{fmtCOP(analytics.cumPPF)}</td>
-                      <td className="py-2.5 px-3 text-right text-slate-950">{fmtCOP(analytics.lyPPFCutoff)}</td>
-                      <td className={`py-2.5 px-4 text-right font-extrabold ${getSignedTextColor(analytics.varPPFYoY)}`}>{fmtPct(analytics.varPPFYoY, 1, true)}</td>
-                    </tr>
-                    <tr>
-                      <td className="py-2.5 px-4 font-semibold text-slate-950">PPA ($)</td>
-                      <td className="py-2.5 px-3 text-right font-bold text-slate-950">{fmtCOP(analytics.cumPPA)}</td>
-                      <td className="py-2.5 px-3 text-right text-slate-950">{fmtCOP(analytics.lyPPACutoff)}</td>
-                      <td className={`py-2.5 px-4 text-right font-extrabold ${getSignedTextColor(analytics.varPPAYoY)}`}>{fmtPct(analytics.varPPAYoY, 1, true)}</td>
-                    </tr>
-                  </tbody>
-                </table>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs sm:text-sm border-collapse">
+                    <thead>
+                      <tr className="bg-slate-100 text-xs font-bold text-slate-950 border-b border-slate-200">
+                        <th className="py-2 px-3 sm:px-4 text-left">Indicador</th>
+                        <th className="py-2 px-2.5 text-right">Este Año</th>
+                        <th className="py-2 px-2.5 text-right">Año Pasado</th>
+                        <th className="py-2 px-3 sm:px-4 text-right">Var.</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200">
+                      <tr>
+                        <td className="py-2.5 px-3 sm:px-4 font-semibold text-slate-950">Venta ($)</td>
+                        <td className="py-2.5 px-2.5 text-right font-bold text-slate-950 whitespace-nowrap">{fmtCOP(analytics.cumSalesCutoff)}</td>
+                        <td className="py-2.5 px-2.5 text-right text-slate-950 whitespace-nowrap">{fmtCOP(analytics.lySalesCutoff)}</td>
+                        <td className={`py-2.5 px-3 sm:px-4 text-right font-extrabold whitespace-nowrap ${getSignedTextColor(analytics.varSalesYoY)}`}>{fmtPct(analytics.varSalesYoY, 1, true)}</td>
+                      </tr>
+                      <tr>
+                        <td className="py-2.5 px-3 sm:px-4 font-semibold text-slate-950">Unidades (#)</td>
+                        <td className="py-2.5 px-2.5 text-right font-bold text-slate-950">{fmtInt(analytics.cumUnitsCutoff)}</td>
+                        <td className="py-2.5 px-2.5 text-right text-slate-950">{fmtInt(analytics.lyUnitsCutoff)}</td>
+                        <td className={`py-2.5 px-3 sm:px-4 text-right font-extrabold ${getSignedTextColor(analytics.varUnitsYoY)}`}>{fmtPct(analytics.varUnitsYoY, 1, true)}</td>
+                      </tr>
+                      <tr>
+                        <td className="py-2.5 px-3 sm:px-4 font-semibold text-slate-950">Facturas (#)</td>
+                        <td className="py-2.5 px-2.5 text-right font-bold text-slate-950">{fmtInt(analytics.cumTicketsCutoff)}</td>
+                        <td className="py-2.5 px-2.5 text-right text-slate-950">{fmtInt(analytics.lyTicketsCutoff)}</td>
+                        <td className={`py-2.5 px-3 sm:px-4 text-right font-extrabold ${getSignedTextColor(analytics.varTicketsYoY)}`}>{fmtPct(analytics.varTicketsYoY, 1, true)}</td>
+                      </tr>
+                      <tr>
+                        <td className="py-2.5 px-3 sm:px-4 font-semibold text-slate-950">Tráfico (#)</td>
+                        <td className="py-2.5 px-2.5 text-right font-bold text-slate-950">
+                          {analytics.hasTrafficScope ? fmtInt(analytics.cumTrafficCutoff) : 'N/A'}
+                        </td>
+                        <td className="py-2.5 px-2.5 text-right text-slate-950">
+                          {analytics.hasTrafficScope ? fmtInt(analytics.lyTrafficCutoff) : 'N/A'}
+                        </td>
+                        <td
+                          className={`py-2.5 px-3 sm:px-4 text-right font-extrabold ${
+                            analytics.hasTrafficScope
+                              ? getSignedTextColor(analytics.varTrafficYoY)
+                              : 'text-slate-600'
+                          }`}
+                        >
+                          {analytics.hasTrafficScope ? fmtPct(analytics.varTrafficYoY, 1, true) : 'N/A'}
+                        </td>
+                      </tr>
+                      <tr>
+                        <td className="py-2.5 px-3 sm:px-4 font-semibold text-slate-950">Conversión (%)</td>
+                        <td className="py-2.5 px-2.5 text-right font-bold text-slate-950">
+                          {analytics.hasTrafficScope ? fmtPct(analytics.cumConversion, 1) : 'N/A'}
+                        </td>
+                        <td className="py-2.5 px-2.5 text-right text-slate-950">
+                          {analytics.hasTrafficScope ? fmtPct(analytics.lyConvCutoff, 1) : 'N/A'}
+                        </td>
+                        <td
+                          className={`py-2.5 px-3 sm:px-4 text-right font-extrabold whitespace-nowrap ${
+                            analytics.hasTrafficScope
+                              ? getSignedTextColor(analytics.varConvPP)
+                              : 'text-slate-600'
+                          }`}
+                        >
+                          {analytics.hasTrafficScope
+                            ? `${analytics.varConvPP > 0 ? '+' : ''}${fmtDec(analytics.varConvPP, 1)} pp`
+                            : 'N/A'}
+                        </td>
+                      </tr>
+                      <tr>
+                        <td className="py-2.5 px-3 sm:px-4 font-semibold text-slate-950">APF</td>
+                        <td className="py-2.5 px-2.5 text-right font-bold text-slate-950">{fmtDec(analytics.cumAPF, 2)}</td>
+                        <td className="py-2.5 px-2.5 text-right text-slate-950">{fmtDec(analytics.lyAPFCutoff, 2)}</td>
+                        <td className={`py-2.5 px-3 sm:px-4 text-right font-extrabold ${getSignedTextColor(analytics.varAPFYoY)}`}>{fmtPct(analytics.varAPFYoY, 1, true)}</td>
+                      </tr>
+                      <tr>
+                        <td className="py-2.5 px-3 sm:px-4 font-semibold text-slate-950">PPF ($)</td>
+                        <td className="py-2.5 px-2.5 text-right font-bold text-slate-950 whitespace-nowrap">{fmtCOP(analytics.cumPPF)}</td>
+                        <td className="py-2.5 px-2.5 text-right text-slate-950 whitespace-nowrap">{fmtCOP(analytics.lyPPFCutoff)}</td>
+                        <td className={`py-2.5 px-3 sm:px-4 text-right font-extrabold ${getSignedTextColor(analytics.varPPFYoY)}`}>{fmtPct(analytics.varPPFYoY, 1, true)}</td>
+                      </tr>
+                      <tr>
+                        <td className="py-2.5 px-3 sm:px-4 font-semibold text-slate-950">PPA ($)</td>
+                        <td className="py-2.5 px-2.5 text-right font-bold text-slate-950 whitespace-nowrap">{fmtCOP(analytics.cumPPA)}</td>
+                        <td className="py-2.5 px-2.5 text-right text-slate-950 whitespace-nowrap">{fmtCOP(analytics.lyPPACutoff)}</td>
+                        <td className={`py-2.5 px-3 sm:px-4 text-right font-extrabold ${getSignedTextColor(analytics.varPPAYoY)}`}>{fmtPct(analytics.varPPAYoY, 1, true)}</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
               </div>
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
               <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
                 <div className="bg-[#0F172A] text-white px-4 py-2.5 font-extrabold text-xs uppercase flex justify-between">
-                  <span>RESUMEN POR SEMANA COMERCIAL ({activeScopeLabel})</span>
-                  <span className="text-[11px] font-normal text-sky-300">Clic en columna para ordenar</span>
+                  <span>RESUMEN POR SEMANA COMERCIAL</span>
+                  <span className="text-[11px] font-normal text-sky-300 hidden sm:inline">Clic para ordenar</span>
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-xs sm:text-sm border-collapse">
@@ -4432,11 +5173,11 @@ export default function App() {
                     <tbody className="divide-y divide-slate-200">
                       {weeklySort.sortedRows.map((w) => (
                         <tr key={w.week} className="hover:bg-slate-50">
-                          <td className="py-2 px-3 font-bold text-slate-950">{w.label}</td>
-                          <td className="py-2 px-3 text-right text-slate-950">{fmtCOP(w.ppto)}</td>
-                          <td className="py-2 px-3 text-right font-bold text-slate-950">{fmtCOP(w.sales)}</td>
+                          <td className="py-2 px-3 font-bold text-slate-950 whitespace-nowrap">{w.label}</td>
+                          <td className="py-2 px-3 text-right text-slate-950 whitespace-nowrap">{fmtCOP(w.ppto)}</td>
+                          <td className="py-2 px-3 text-right font-bold text-slate-950 whitespace-nowrap">{fmtCOP(w.sales)}</td>
                           <td className="py-2 px-3 text-right font-bold text-slate-950">{fmtPct(w.compliance, 1)}</td>
-                          <td className={`py-2 px-3 text-right font-bold ${getSignedTextColor(w.debt)}`}>
+                          <td className={`py-2 px-3 text-right font-bold whitespace-nowrap ${getSignedTextColor(w.debt)}`}>
                             {fmtCOP(w.debt)}
                           </td>
                         </tr>
@@ -4448,8 +5189,8 @@ export default function App() {
 
               <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
                 <div className="bg-[#0F172A] text-white px-4 py-2.5 font-extrabold text-xs uppercase flex justify-between">
-                  <span>RESUMEN POR ACTIVACIÓN / EVENTO ({activeScopeLabel})</span>
-                  <span className="text-[11px] font-normal text-sky-300">Clic en columna para ordenar</span>
+                  <span>RESUMEN POR ACTIVACIÓN / EVENTO</span>
+                  <span className="text-[11px] font-normal text-sky-300 hidden sm:inline">Clic para ordenar</span>
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-xs sm:text-sm border-collapse">
@@ -4465,7 +5206,7 @@ export default function App() {
                     <tbody className="divide-y divide-slate-200">
                       {eventSort.sortedRows.map((ev, i) => (
                         <tr key={i} className="hover:bg-slate-50">
-                          <td className="py-2 px-3 font-semibold text-slate-950">
+                          <td className="py-2 px-3 font-semibold text-slate-950 whitespace-nowrap">
                             <span className="inline-flex items-center gap-1.5">
                               {ev.isActivation && (
                                 <span className="px-1.5 py-0.5 rounded bg-teal-100 text-teal-900 text-[10px] font-extrabold">
@@ -4490,56 +5231,60 @@ export default function App() {
 
               <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
                 <div className="bg-[#0F172A] text-white px-4 py-2.5 font-extrabold text-xs uppercase">
-                  RESUMEN POR QUINCENA ({activeScopeLabel})
+                  RESUMEN POR QUINCENA
                 </div>
-                <table className="w-full text-xs sm:text-sm border-collapse">
-                  <thead>
-                    <tr className="bg-slate-100 text-slate-950 font-bold border-b border-slate-200">
-                      <SortTh label="Quincena" sortKey="label" sortCfg={quincenaSort.sortCfg} onSort={quincenaSort.toggleSort} align="left" />
-                      <SortTh label="Ppto ($)" sortKey="ppto" sortCfg={quincenaSort.sortCfg} onSort={quincenaSort.toggleSort} />
-                      <SortTh label="Venta ($)" sortKey="sales" sortCfg={quincenaSort.sortCfg} onSort={quincenaSort.toggleSort} />
-                      <SortTh label="% Cumpl." sortKey="compliance" sortCfg={quincenaSort.sortCfg} onSort={quincenaSort.toggleSort} />
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200">
-                    {quincenaSort.sortedRows.map((q, i) => (
-                      <tr key={i} className="hover:bg-slate-50">
-                        <td className="py-2.5 px-3 font-bold text-slate-950">{q.label}</td>
-                        <td className="py-2.5 px-3 text-right text-slate-950">{fmtCOP(q.ppto)}</td>
-                        <td className="py-2.5 px-3 text-right font-bold text-slate-950">{fmtCOP(q.sales)}</td>
-                        <td className="py-2.5 px-3 text-right font-bold text-slate-950">{fmtPct(q.compliance, 1)}</td>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs sm:text-sm border-collapse">
+                    <thead>
+                      <tr className="bg-slate-100 text-slate-950 font-bold border-b border-slate-200">
+                        <SortTh label="Quincena" sortKey="label" sortCfg={quincenaSort.sortCfg} onSort={quincenaSort.toggleSort} align="left" />
+                        <SortTh label="Ppto ($)" sortKey="ppto" sortCfg={quincenaSort.sortCfg} onSort={quincenaSort.toggleSort} />
+                        <SortTh label="Venta ($)" sortKey="sales" sortCfg={quincenaSort.sortCfg} onSort={quincenaSort.toggleSort} />
+                        <SortTh label="% Cumpl." sortKey="compliance" sortCfg={quincenaSort.sortCfg} onSort={quincenaSort.toggleSort} />
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200">
+                      {quincenaSort.sortedRows.map((q, i) => (
+                        <tr key={i} className="hover:bg-slate-50">
+                          <td className="py-2.5 px-3 font-bold text-slate-950 whitespace-nowrap">{q.label}</td>
+                          <td className="py-2.5 px-3 text-right text-slate-950 whitespace-nowrap">{fmtCOP(q.ppto)}</td>
+                          <td className="py-2.5 px-3 text-right font-bold text-slate-950 whitespace-nowrap">{fmtCOP(q.sales)}</td>
+                          <td className="py-2.5 px-3 text-right font-bold text-slate-950">{fmtPct(q.compliance, 1)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
 
               <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
                 <div className="bg-[#0F172A] text-white px-4 py-2.5 font-extrabold text-xs uppercase">
-                  RESUMEN POR TIPO DE DÍA ({activeScopeLabel})
+                  RESUMEN POR TIPO DE DÍA
                 </div>
-                <table className="w-full text-xs sm:text-sm border-collapse">
-                  <thead>
-                    <tr className="bg-slate-100 text-slate-950 font-bold border-b border-slate-200">
-                      <SortTh label="Tipo de Día" sortKey="dayType" sortCfg={dayTypeSort.sortCfg} onSort={dayTypeSort.toggleSort} align="left" />
-                      <SortTh label="Días" sortKey="count" sortCfg={dayTypeSort.sortCfg} onSort={dayTypeSort.toggleSort} align="center" />
-                      <SortTh label="Ppto ($)" sortKey="ppto" sortCfg={dayTypeSort.sortCfg} onSort={dayTypeSort.toggleSort} />
-                      <SortTh label="Venta ($)" sortKey="sales" sortCfg={dayTypeSort.sortCfg} onSort={dayTypeSort.toggleSort} />
-                      <SortTh label="% Cumpl." sortKey="compliance" sortCfg={dayTypeSort.sortCfg} onSort={dayTypeSort.toggleSort} />
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200">
-                    {dayTypeSort.sortedRows.map((dt, i) => (
-                      <tr key={i} className="hover:bg-slate-50">
-                        <td className="py-2.5 px-3 font-bold text-slate-950">{dt.dayType}</td>
-                        <td className="py-2.5 px-3 text-center text-slate-950">{dt.count}</td>
-                        <td className="py-2.5 px-3 text-right text-slate-950">{fmtCOP(dt.ppto)}</td>
-                        <td className="py-2.5 px-3 text-right font-bold text-slate-950">{fmtCOP(dt.sales)}</td>
-                        <td className="py-2.5 px-3 text-right font-bold text-slate-950">{fmtPct(dt.compliance, 1)}</td>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs sm:text-sm border-collapse">
+                    <thead>
+                      <tr className="bg-slate-100 text-slate-950 font-bold border-b border-slate-200">
+                        <SortTh label="Tipo de Día" sortKey="dayType" sortCfg={dayTypeSort.sortCfg} onSort={dayTypeSort.toggleSort} align="left" />
+                        <SortTh label="Días" sortKey="count" sortCfg={dayTypeSort.sortCfg} onSort={dayTypeSort.toggleSort} align="center" />
+                        <SortTh label="Ppto ($)" sortKey="ppto" sortCfg={dayTypeSort.sortCfg} onSort={dayTypeSort.toggleSort} />
+                        <SortTh label="Venta ($)" sortKey="sales" sortCfg={dayTypeSort.sortCfg} onSort={dayTypeSort.toggleSort} />
+                        <SortTh label="% Cumpl." sortKey="compliance" sortCfg={dayTypeSort.sortCfg} onSort={dayTypeSort.toggleSort} />
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200">
+                      {dayTypeSort.sortedRows.map((dt, i) => (
+                        <tr key={i} className="hover:bg-slate-50">
+                          <td className="py-2.5 px-3 font-bold text-slate-950 whitespace-nowrap">{dt.dayType}</td>
+                          <td className="py-2.5 px-3 text-center text-slate-950">{dt.count}</td>
+                          <td className="py-2.5 px-3 text-right text-slate-950 whitespace-nowrap">{fmtCOP(dt.ppto)}</td>
+                          <td className="py-2.5 px-3 text-right font-bold text-slate-950 whitespace-nowrap">{fmtCOP(dt.sales)}</td>
+                          <td className="py-2.5 px-3 text-right font-bold text-slate-950">{fmtPct(dt.compliance, 1)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             </div>
           </div>
@@ -4550,31 +5295,29 @@ export default function App() {
            ==================================================================== */}
         {activeTab === 'captura' && (
           <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
-            <div className="bg-[#0F172A] text-white px-5 py-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="bg-[#0F172A] text-white px-4 sm:px-5 py-3.5 flex flex-wrap items-center justify-between gap-2.5">
               <div>
-                <h2 className="text-base sm:text-lg font-extrabold uppercase">
+                <h2 className="text-sm sm:text-lg font-extrabold uppercase">
                   CAPTURA DIARIA POR TIENDA · {activeMonthName} {config.year} ({daysCount} DÍAS)
                 </h2>
-                <p className="text-xs text-slate-200 mt-0.5">
+                <p className="text-[11px] sm:text-xs text-slate-200 mt-0.5">
                   {capturaIsFQ
-                    ? 'Tienda FQ (Franquicia Quest): no cuenta con sensor de tráfico, puedes dejar Tráf. y Tráf. LY en 0.'
-                    : 'Tienda Q (Quest): registra venta, unidades, facturas, tráfico y Año Pasado (LY).'}
+                    ? 'Tienda FQ: sin sensor de tráfico (deja Tráf. y Tráf. LY en 0).'
+                    : 'Tienda Q: registra venta, unidades, facturas, tráfico y Año Pasado (LY).'}
                 </p>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  onClick={() => setBulkModalOpen(true)}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-extrabold bg-[#4F46E5] hover:bg-indigo-700 text-white cursor-pointer"
-                >
-                  <FileUp className="w-3.5 h-3.5" />
-                  <span>Pegar Ppto o LY desde Excel</span>
-                </button>
-              </div>
+              <button
+                onClick={() => setBulkModalOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-extrabold bg-[#4F46E5] hover:bg-indigo-700 text-white cursor-pointer"
+              >
+                <FileUp className="w-3.5 h-3.5" />
+                <span>Pegar Ppto / LY Excel</span>
+              </button>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-12 items-stretch bg-slate-50 border-t border-slate-200">
-              <div className="md:col-span-2 bg-[#0F172A] text-white px-4 py-2.5 flex items-center font-extrabold text-xs uppercase tracking-wider">
+              <div className="md:col-span-2 bg-[#0F172A] text-white px-3 sm:px-4 py-1.5 sm:py-2.5 flex items-center font-extrabold text-[11px] sm:text-xs uppercase tracking-wider">
                 CANAL (FQ / Q):
               </div>
               <div className="md:col-span-3 bg-sky-50 px-3 py-1.5 flex items-center border-y md:border-y-0 md:border-x border-slate-200">
@@ -4591,7 +5334,7 @@ export default function App() {
                 </select>
               </div>
 
-              <div className="md:col-span-2 bg-[#0284C7] text-white px-4 py-2.5 flex items-center font-extrabold text-xs uppercase tracking-wider">
+              <div className="md:col-span-2 bg-[#0284C7] text-white px-3 sm:px-4 py-1.5 sm:py-2.5 flex items-center font-extrabold text-[11px] sm:text-xs uppercase tracking-wider">
                 TIENDA A CAPTURAR:
               </div>
               <div className="md:col-span-5 bg-sky-100/70 px-3 py-1.5 flex items-center border-t md:border-t-0 md:border-l border-slate-200">
@@ -4610,9 +5353,8 @@ export default function App() {
               </div>
             </div>
 
-            {/* FILTRO DE ACTIVACIONES EN CAPTURA */}
             <div className="grid grid-cols-1 md:grid-cols-12 items-stretch border-y border-slate-200 bg-slate-50">
-              <div className="md:col-span-2 bg-[#0D9488] text-white px-4 py-2 flex items-center gap-1.5 font-extrabold text-xs uppercase tracking-wider">
+              <div className="md:col-span-2 bg-[#0D9488] text-white px-3 sm:px-4 py-1.5 sm:py-2 flex items-center gap-1.5 font-extrabold text-[11px] sm:text-xs uppercase tracking-wider">
                 <Zap className="w-3.5 h-3.5 shrink-0" />
                 <span>FILTRAR DÍAS:</span>
               </div>
@@ -4880,17 +5622,16 @@ export default function App() {
         )}
 
         {/* ====================================================================
-            PESTAÑA 4: VENTA POR TIENDA
+            PESTAÑA 4: VENTA POR TIENDA (CON ENVÍO RÁPIDO WHATSAPP POR FILA)
            ==================================================================== */}
         {activeTab === 'tiendas' && (
-          <div className="space-y-5">
+          <div className="space-y-4 sm:space-y-5">
             <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
-              <div className="bg-[#0F172A] text-white px-5 py-3.5 flex flex-wrap items-center justify-between gap-2">
+              <div className="bg-[#0F172A] text-white px-4 sm:px-5 py-3.5 flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-sm sm:text-base font-extrabold uppercase">
-                  RESUMEN COMPARATIVO POR TIENDA · {activeCanalTitle} (AL CORTE{' '}
-                  {cutoffDateFormatted})
+                  RESUMEN COMPARATIVO POR TIENDA · {activeCanalTitle} ({cutoffDateFormatted})
                 </h2>
-                <span className="text-xs text-sky-300 font-semibold">
+                <span className="text-[11px] sm:text-xs text-sky-300 font-semibold">
                   {getActivationFilterLabel()} · Clic en columna para ordenar
                 </span>
               </div>
@@ -4903,7 +5644,7 @@ export default function App() {
                     <tr className="bg-slate-100 text-slate-950 font-extrabold uppercase border-b border-slate-300">
                       <SortTh label="Canal" sortKey="canal" sortCfg={storesSummarySort.sortCfg} onSort={storesSummarySort.toggleSort} align="center" />
                       <SortTh label="Tienda" sortKey="name" sortCfg={storesSummarySort.sortCfg} onSort={storesSummarySort.toggleSort} align="left" />
-                      <SortTh label="Días Op." sortKey="operatedDays" sortCfg={storesSummarySort.sortCfg} onSort={storesSummarySort.toggleSort} align="center" />
+                      <SortTh label="Días" sortKey="operatedDays" sortCfg={storesSummarySort.sortCfg} onSort={storesSummarySort.toggleSort} align="center" />
                       <SortTh label="Ppto Acum." sortKey="ppto" sortCfg={storesSummarySort.sortCfg} onSort={storesSummarySort.toggleSort} />
                       <SortTh label="Venta Acum." sortKey="sales" sortCfg={storesSummarySort.sortCfg} onSort={storesSummarySort.toggleSort} />
                       <SortTh label="% Cumpl." sortKey="compliance" sortCfg={storesSummarySort.sortCfg} onSort={storesSummarySort.toggleSort} />
@@ -4916,6 +5657,7 @@ export default function App() {
                       <SortTh label="PPF" sortKey="ppf" sortCfg={storesSummarySort.sortCfg} onSort={storesSummarySort.toggleSort} />
                       <SortTh label="PPA" sortKey="ppa" sortCfg={storesSummarySort.sortCfg} onSort={storesSummarySort.toggleSort} />
                       <SortTh label="Rank" sortKey="rank" sortCfg={storesSummarySort.sortCfg} onSort={storesSummarySort.toggleSort} align="center" />
+                      <th className="py-2.5 px-2 text-center">WA</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200">
@@ -4971,8 +5713,29 @@ export default function App() {
                         <td className="py-2.5 px-2 text-right text-slate-950 whitespace-nowrap">
                           {fmtCOP(s.ppa)}
                         </td>
-                        <td className="py-2.5 px-3 text-center font-extrabold text-slate-950">
+                        <td className="py-2.5 px-2 text-center font-extrabold text-slate-950">
                           #{s.rank}
+                        </td>
+                        <td className="py-2 px-2 text-center">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleSendWhatsApp(
+                                s.id,
+                                s.phone,
+                                buildStoreWhatsAppMessage(s),
+                                s.name
+                              )
+                            }
+                            title={`Enviar reporte por WhatsApp a ${s.name}`}
+                            className={`inline-flex items-center justify-center p-1.5 rounded-lg text-white cursor-pointer ${
+                              sentWhatsAppIds[s.id]
+                                ? 'bg-teal-600 hover:bg-teal-700'
+                                : 'bg-[#059669] hover:bg-emerald-700'
+                            }`}
+                          >
+                            <Send className="w-3.5 h-3.5" />
+                          </button>
                         </td>
                       </tr>
                     ))}
@@ -5001,7 +5764,7 @@ export default function App() {
                 </span>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3 items-end">
+              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2.5 sm:gap-3 items-end">
                 <div className="col-span-2">
                   <label className="block text-[11px] font-bold text-slate-950 mb-1">Tienda</label>
                   <select
@@ -5343,20 +6106,20 @@ export default function App() {
             PESTAÑA 5: VENTA PERDIDA REAL
            ==================================================================== */}
         {activeTab === 'perdida' && (
-          <div className="space-y-6">
+          <div className="space-y-4 sm:space-y-6">
             <div className="rounded-xl overflow-hidden border border-slate-200 bg-white shadow-xs">
-              <div className="bg-[#0F172A] text-white px-5 py-4 flex flex-wrap items-center justify-between gap-2">
+              <div className="bg-[#0F172A] text-white px-4 sm:px-5 py-3.5 flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h2 className="text-base sm:text-lg font-extrabold uppercase">
-                    VENTA PERDIDA (−) / A FAVOR (+) REAL · ANÁLISIS POR PALANCA COMERCIAL
+                  <h2 className="text-sm sm:text-lg font-extrabold uppercase">
+                    VENTA PERDIDA (−) / A FAVOR (+) REAL · PALANCAS COMERCIALES
                     {activeStoreTitleSuffix}
                   </h2>
-                  <p className="text-xs text-slate-200 mt-0.5">
-                    Nota: En tiendas FQ (sin sensor de tráfico) la venta perdida se calcula sobre APF y PPF. En tiendas Q se incluyen las 3 palancas (Conversión, APF y PPF).
+                  <p className="text-[11px] sm:text-xs text-slate-200 mt-0.5">
+                    En tiendas FQ (sin sensor) se calcula sobre APF y PPF. En tiendas Q se incluyen las 3 palancas.
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
-                  <span className="text-xs font-semibold text-slate-200">Día de corte:</span>
+                  <span className="text-xs font-semibold text-slate-200">Corte:</span>
                   <select
                     value={effectiveCutoffDay}
                     onChange={(e) => setCutoffDay(Number(e.target.value))}
@@ -5376,7 +6139,7 @@ export default function App() {
 
             {renderActivationComparisonCard()}
 
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6">
               <div className="lg:col-span-4 bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
                 <div className="bg-slate-200/80 text-[#0F172A] px-4 py-2.5 font-extrabold text-xs uppercase">
                   KPIs DESEADOS (EDITABLES)
@@ -5433,7 +6196,7 @@ export default function App() {
 
                   <div className="pt-2 border-t border-slate-200 flex items-center justify-between">
                     <span className="text-xs font-bold text-slate-950">
-                      PPA deseado calculado (PPF / APF):
+                      PPA deseado (PPF / APF):
                     </span>
                     <span className="text-sm font-black text-slate-950">
                       {fmtCOP(analytics.ppaTarget)}
@@ -5444,7 +6207,7 @@ export default function App() {
 
               <div className="lg:col-span-8 bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
                 <div className="bg-slate-200/80 text-[#0F172A] px-4 py-2.5 font-extrabold text-xs uppercase">
-                  VENTA PERDIDA (−) / A FAVOR (+) REAL · AL CORTE ({cutoffDateFormatted}) · {activeScopeLabel}
+                  VENTA PERDIDA (−) / A FAVOR (+) REAL · AL CORTE ({cutoffDateFormatted})
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-xs sm:text-sm border-collapse">
@@ -5460,8 +6223,8 @@ export default function App() {
                     <tbody className="divide-y divide-slate-200">
                       {leversDetailSort.sortedRows.map((lev) => (
                         <tr key={lev.key}>
-                          <td className="py-3 px-4 font-bold text-slate-950">{lev.name} a la meta</td>
-                          <td className="py-3 px-3 text-right text-slate-950">
+                          <td className="py-3 px-4 font-bold text-slate-950 whitespace-nowrap">{lev.name} a la meta</td>
+                          <td className="py-3 px-3 text-right text-slate-950 whitespace-nowrap">
                             {lev.notApplicable
                               ? 'N/A (FQ)'
                               : lev.key === 'conv'
@@ -5470,18 +6233,18 @@ export default function App() {
                               ? fmtDec(lev.actual, 2)
                               : fmtCOP(lev.actual)}
                           </td>
-                          <td className="py-3 px-3 text-right text-slate-950">
+                          <td className="py-3 px-3 text-right text-slate-950 whitespace-nowrap">
                             {lev.key === 'conv'
                               ? fmtPct(lev.target, 1)
                               : lev.key === 'apf'
                               ? fmtDec(lev.target, 2)
                               : fmtCOP(lev.target)}
                           </td>
-                          <td className="py-3 px-3 text-right text-slate-950">
+                          <td className="py-3 px-3 text-right text-slate-950 whitespace-nowrap">
                             {lev.notApplicable ? '-' : fmtCOP(lev.simulatedSales)}
                           </td>
                           <td
-                            className={`py-3 px-4 text-right font-extrabold ${
+                            className={`py-3 px-4 text-right font-extrabold whitespace-nowrap ${
                               lev.notApplicable
                                 ? 'text-slate-600'
                                 : getSignedTextColor(lev.impact)
@@ -5492,20 +6255,20 @@ export default function App() {
                         </tr>
                       ))}
                       <tr className="bg-slate-50">
-                        <td className="py-2.5 px-4 font-semibold text-slate-950">
+                        <td className="py-2.5 px-4 font-semibold text-slate-950 whitespace-nowrap">
                           Efecto PPA (Precio promedio por artículo)
                         </td>
-                        <td className="py-2.5 px-3 text-right text-slate-950">
+                        <td className="py-2.5 px-3 text-right text-slate-950 whitespace-nowrap">
                           {fmtCOP(analytics.cumPPA)}
                         </td>
-                        <td className="py-2.5 px-3 text-right text-slate-950">
+                        <td className="py-2.5 px-3 text-right text-slate-950 whitespace-nowrap">
                           {fmtCOP(analytics.ppaTarget)}
                         </td>
-                        <td className="py-2.5 px-3 text-right text-slate-950">
+                        <td className="py-2.5 px-3 text-right text-slate-950 whitespace-nowrap">
                           {fmtCOP(analytics.cumSalesCutoff - analytics.impactPPA)}
                         </td>
                         <td
-                          className={`py-2.5 px-4 text-right font-bold ${getSignedTextColor(
+                          className={`py-2.5 px-4 text-right font-bold whitespace-nowrap ${getSignedTextColor(
                             analytics.impactPPA
                           )}`}
                         >
@@ -5513,13 +6276,13 @@ export default function App() {
                         </td>
                       </tr>
                       <tr className="bg-[#0F172A] text-white font-extrabold">
-                        <td className="py-3 px-4">Neto Palancas Activas a la Meta</td>
+                        <td className="py-3 px-4 whitespace-nowrap">Neto Palancas Activas a la Meta</td>
                         <td className="py-3 px-3 text-right">-</td>
                         <td className="py-3 px-3 text-right">-</td>
-                        <td className="py-3 px-3 text-right">
+                        <td className="py-3 px-3 text-right whitespace-nowrap">
                           {fmtCOP(analytics.cumSalesCutoff - analytics.impactAllThree)}
                         </td>
-                        <td className="py-3 px-4 text-right text-sky-300">
+                        <td className="py-3 px-4 text-right text-sky-300 whitespace-nowrap">
                           {fmtCOP(analytics.impactAllThree)}
                         </td>
                       </tr>
@@ -5532,9 +6295,9 @@ export default function App() {
             <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
               <div className="bg-[#0F172A] text-white px-4 py-2.5 font-extrabold text-xs uppercase flex justify-between">
                 <span>
-                  DETALLE DIARIO DE VENTA PERDIDA REAL ({dailyLostSort.sortedRows.length} DÍAS · {activeScopeLabel})
+                  DETALLE DIARIO DE VENTA PERDIDA REAL ({dailyLostSort.sortedRows.length} DÍAS)
                 </span>
-                <span className="text-[11px] font-normal text-sky-300">Clic en columna para ordenar</span>
+                <span className="text-[11px] font-normal text-sky-300 hidden sm:inline">Clic para ordenar</span>
               </div>
               <div className="overflow-x-auto max-h-[520px]">
                 <table className="w-full text-xs border-collapse">
@@ -5561,7 +6324,7 @@ export default function App() {
                           d.day > effectiveCutoffDay ? 'opacity-50 bg-slate-50/60' : ''
                         }`}
                       >
-                        <td className="py-2 px-3 text-center font-bold text-slate-950">{d.dateStr}</td>
+                        <td className="py-2 px-3 text-center font-bold text-slate-950 whitespace-nowrap">{d.dateStr}</td>
                         <td className="py-2 px-2 text-center text-slate-950">{d.dayName}</td>
                         <td className="py-2 px-2 text-slate-950 whitespace-nowrap">
                           {d.hasActivation && (
@@ -5571,14 +6334,14 @@ export default function App() {
                           )}
                           {d.event}
                         </td>
-                        <td className="py-2 px-3 text-right font-bold text-slate-950">{fmtCOP(d.sales)}</td>
+                        <td className="py-2 px-3 text-right font-bold text-slate-950 whitespace-nowrap">{fmtCOP(d.sales)}</td>
                         <td className="py-2 px-2 text-right text-slate-950">
                           {analytics.hasTrafficScope ? fmtPct(d.conversion, 1) : 'N/A'}
                         </td>
                         <td className="py-2 px-2 text-right text-slate-950">{fmtDec(d.apf, 2)}</td>
-                        <td className="py-2 px-3 text-right text-slate-950">{fmtCOP(d.ppf)}</td>
+                        <td className="py-2 px-3 text-right text-slate-950 whitespace-nowrap">{fmtCOP(d.ppf)}</td>
                         <td
-                          className={`py-2 px-3 text-right font-bold ${
+                          className={`py-2 px-3 text-right font-bold whitespace-nowrap ${
                             d.hasData && analytics.hasTrafficScope
                               ? getSignedTextColor(d.lostConv)
                               : 'text-slate-950'
@@ -5587,21 +6350,21 @@ export default function App() {
                           {d.hasData && analytics.hasTrafficScope ? fmtCOP(d.lostConv) : '-'}
                         </td>
                         <td
-                          className={`py-2 px-3 text-right font-bold ${
+                          className={`py-2 px-3 text-right font-bold whitespace-nowrap ${
                             d.hasData ? getSignedTextColor(d.lostAPF) : 'text-slate-950'
                           }`}
                         >
                           {d.hasData ? fmtCOP(d.lostAPF) : '-'}
                         </td>
                         <td
-                          className={`py-2 px-3 text-right font-bold ${
+                          className={`py-2 px-3 text-right font-bold whitespace-nowrap ${
                             d.hasData ? getSignedTextColor(d.lostPPF) : 'text-slate-950'
                           }`}
                         >
                           {d.hasData ? fmtCOP(d.lostPPF) : '-'}
                         </td>
                         <td
-                          className={`py-2 px-3 text-right font-extrabold ${
+                          className={`py-2 px-3 text-right font-extrabold whitespace-nowrap ${
                             d.hasData ? getSignedTextColor(d.lostAllThree) : 'text-slate-950'
                           }`}
                         >
@@ -5617,17 +6380,17 @@ export default function App() {
         )}
 
         {/* ====================================================================
-            PESTAÑA 6: PARÁMETROS (TIENDAS + ACTIVACIONES MANUALES SEMANALES)
+            PESTAÑA 6: PARÁMETROS (GERENCIA CLARA, TIENDAS + WHATSAPP Y ACTIVACIONES)
            ==================================================================== */}
         {activeTab === 'parametros' && (
-          <div className="space-y-6">
-            <div className="bg-[#0F172A] text-white px-5 py-4 rounded-xl shadow-xs flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-5 sm:space-y-6">
+            <div className="bg-[#0F172A] text-white px-4 sm:px-5 py-4 rounded-xl shadow-xs flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="text-base sm:text-lg font-extrabold uppercase">
-                  PARÁMETROS GENERALES · TIENDAS (FQ Y Q) Y ACTIVACIONES MANUALES
+                <h2 className="text-sm sm:text-lg font-extrabold uppercase">
+                  PARÁMETROS · TIENDAS, WHATSAPP (CLARA Y PDV) Y ACTIVACIONES
                 </h2>
-                <p className="text-xs text-slate-300 mt-0.5">
-                  Administra tus tiendas y escribe manualmente las activaciones de cada semana; pulsa "Guardar cambios" para sincronizar en Firebase.
+                <p className="text-[11px] sm:text-xs text-slate-300 mt-0.5">
+                  Configura los números de WhatsApp de tu jefe y de cada tienda, agrega/edita tiendas y gestiona las activaciones semanales.
                 </p>
               </div>
 
@@ -5649,20 +6412,61 @@ export default function App() {
               </button>
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              {/* COLUMNA IZQUIERDA: ZONA Y GESTIÓN DE TIENDAS */}
-              <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-5 space-y-5">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 sm:gap-6">
+              {/* COLUMNA IZQUIERDA: ZONA, JEFE CLARA Y DIRECTORIO DE TIENDAS */}
+              <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-4 sm:p-5 space-y-5">
                 <div className="flex items-center justify-between border-b border-slate-200 pb-2">
-                  <h3 className="text-sm font-extrabold uppercase text-[#0F172A]">
-                    Identificación de Zona y Puntos de Venta ({activeCatalogStores.length} Tiendas)
+                  <h3 className="text-xs sm:text-sm font-extrabold uppercase text-[#0F172A]">
+                    Zona, Gerencia y Tiendas ({activeCatalogStores.length})
                   </h3>
                   {hasUnsavedParams && (
-                    <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
-                      Cambios sin confirmar
+                    <span className="px-2 py-0.5 rounded text-[10.5px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
+                      Sin guardar
                     </span>
                   )}
                 </div>
 
+                {/* CONTACTO DE GERENCIA / JEFE CLARA */}
+                <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200 space-y-2.5">
+                  <div className="flex items-center gap-1.5 text-xs font-extrabold uppercase text-emerald-900">
+                    <UserCheck className="w-4 h-4 text-[#059669]" />
+                    <span>WhatsApp de Gerencia / Jefe (Reporte Ejecutivo)</span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-950 mb-1">
+                        Nombre Jefe
+                      </label>
+                      <input
+                        type="text"
+                        value={config.managerName ?? 'Clara'}
+                        onChange={(e) => {
+                          setConfig({ ...config, managerName: e.target.value });
+                          setHasUnsavedParams(true);
+                        }}
+                        placeholder="Ej. Clara"
+                        className="w-full px-3 py-2 bg-white border border-emerald-300 rounded-lg text-xs font-bold text-slate-950"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-950 mb-1">
+                        Número WhatsApp (10 dígitos o 57...)
+                      </label>
+                      <input
+                        type="tel"
+                        value={config.managerPhone || ''}
+                        onChange={(e) => {
+                          setConfig({ ...config, managerPhone: e.target.value });
+                          setHasUnsavedParams(true);
+                        }}
+                        placeholder="Ej. 3001234567"
+                        className="w-full px-3 py-2 bg-white border border-emerald-300 rounded-lg text-xs font-bold text-slate-950"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* DATOS GENERALES DE ZONA */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
                   <div>
                     <label className="block text-xs font-bold text-slate-950 mb-1">Código Zona</label>
@@ -5673,7 +6477,7 @@ export default function App() {
                         setConfig({ ...config, zoneCode: e.target.value });
                         setHasUnsavedParams(true);
                       }}
-                      className="w-full px-3 py-2 bg-sky-50/60 border border-sky-200 rounded-lg font-bold text-slate-950"
+                      className="w-full px-3 py-2 bg-sky-50/60 border border-sky-200 rounded-lg font-bold text-xs text-slate-950"
                     />
                   </div>
                   <div>
@@ -5685,7 +6489,7 @@ export default function App() {
                         setConfig({ ...config, zoneName: e.target.value });
                         setHasUnsavedParams(true);
                       }}
-                      className="w-full px-3 py-2 bg-sky-50/60 border border-sky-200 rounded-lg font-bold text-slate-950"
+                      className="w-full px-3 py-2 bg-sky-50/60 border border-sky-200 rounded-lg font-bold text-xs text-slate-950"
                     />
                   </div>
                   <div>
@@ -5697,7 +6501,7 @@ export default function App() {
                         setConfig({ ...config, channel: e.target.value });
                         setHasUnsavedParams(true);
                       }}
-                      className="w-full px-3 py-2 bg-sky-50/60 border border-sky-200 rounded-lg font-bold text-slate-950"
+                      className="w-full px-3 py-2 bg-sky-50/60 border border-sky-200 rounded-lg font-bold text-xs text-slate-950"
                     />
                   </div>
                   <div>
@@ -5709,12 +6513,12 @@ export default function App() {
                         setConfig({ ...config, leader: e.target.value });
                         setHasUnsavedParams(true);
                       }}
-                      className="w-full px-3 py-2 bg-sky-50/60 border border-sky-200 rounded-lg font-bold text-slate-950"
+                      className="w-full px-3 py-2 bg-sky-50/60 border border-sky-200 rounded-lg font-bold text-xs text-slate-950"
                     />
                   </div>
                 </div>
 
-                {/* FORMULARIO PARA AGREGAR NUEVA TIENDA */}
+                {/* FORMULARIO PARA AGREGAR NUEVA TIENDA CON WHATSAPP */}
                 <form
                   onSubmit={handleAddStore}
                   className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5"
@@ -5723,7 +6527,7 @@ export default function App() {
                     + Agregar Nueva Tienda a la Zona
                   </div>
                   <div className="grid grid-cols-12 gap-2 items-end">
-                    <div className="col-span-4">
+                    <div className="col-span-6 sm:col-span-3">
                       <label className="block text-[11px] font-bold text-slate-950 mb-1">
                         Canal
                       </label>
@@ -5736,7 +6540,7 @@ export default function App() {
                         <option value="Q">Q (Quest)</option>
                       </select>
                     </div>
-                    <div className="col-span-3">
+                    <div className="col-span-6 sm:col-span-3">
                       <label className="block text-[11px] font-bold text-slate-950 mb-1">
                         Código
                       </label>
@@ -5748,61 +6552,76 @@ export default function App() {
                         className="w-full px-2.5 py-2 bg-white border border-slate-300 rounded-lg text-xs font-bold uppercase text-slate-950"
                       />
                     </div>
-                    <div className="col-span-5">
+                    <div className="col-span-6 sm:col-span-3">
                       <label className="block text-[11px] font-bold text-slate-950 mb-1">
                         Nombre Tienda
                       </label>
-                      <div className="flex gap-1.5">
-                        <input
-                          type="text"
-                          value={newStoreName}
-                          onChange={(e) => setNewStoreName(e.target.value)}
-                          placeholder="Ej. Q180"
-                          className="w-full px-2.5 py-2 bg-white border border-slate-300 rounded-lg text-xs font-bold text-slate-950"
-                        />
-                        <button
-                          type="submit"
-                          title="Agregar tienda"
-                          className="px-3 py-2 rounded-lg bg-[#059669] hover:bg-emerald-700 text-white font-extrabold text-xs inline-flex items-center gap-1 shrink-0 cursor-pointer"
-                        >
-                          <Plus className="w-4 h-4" />
-                          <span>Agregar</span>
-                        </button>
-                      </div>
+                      <input
+                        type="text"
+                        value={newStoreName}
+                        onChange={(e) => setNewStoreName(e.target.value)}
+                        placeholder="Ej. Q180"
+                        className="w-full px-2.5 py-2 bg-white border border-slate-300 rounded-lg text-xs font-bold text-slate-950"
+                      />
+                    </div>
+                    <div className="col-span-6 sm:col-span-3">
+                      <label className="block text-[11px] font-bold text-slate-950 mb-1">
+                        WhatsApp
+                      </label>
+                      <input
+                        type="tel"
+                        value={newStorePhone}
+                        onChange={(e) => setNewStorePhone(e.target.value)}
+                        placeholder="300..."
+                        className="w-full px-2.5 py-2 bg-white border border-slate-300 rounded-lg text-xs font-bold text-slate-950"
+                      />
+                    </div>
+                    <div className="col-span-12 flex justify-end">
+                      <button
+                        type="submit"
+                        className="w-full sm:w-auto px-4 py-2 rounded-lg bg-[#059669] hover:bg-emerald-700 text-white font-extrabold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Plus className="w-4 h-4" />
+                        <span>Agregar tienda</span>
+                      </button>
                     </div>
                   </div>
                 </form>
 
-                {/* LISTADO EDITABLE DE TIENDAS ACTIVAS */}
+                {/* LISTADO EDITABLE DE TIENDAS ACTIVAS + NÚMERO WHATSAPP */}
                 <div className="space-y-2.5">
                   <div className="flex items-center justify-between text-[11px] font-extrabold uppercase text-slate-700 px-1">
                     <span>Tiendas activas ({activeCatalogStores.length})</span>
-                    <span>Canal · Código · Nombre · Quitar</span>
+                    <span className="hidden sm:inline">Canal · Código · Nombre · WhatsApp</span>
                   </div>
 
-                  <div className="space-y-2 max-h-[460px] overflow-y-auto pr-1">
+                  <div className="space-y-2 max-h-[480px] overflow-y-auto pr-1">
                     {activeCatalogStores.map((st, idx) => {
                       const codeInputVal =
                         codeDrafts[st.id] !== undefined ? codeDrafts[st.id] : st.id;
+                      const phoneVal =
+                        config.storePhones?.[st.id] !== undefined
+                          ? config.storePhones[st.id]
+                          : st.phone || '';
                       return (
                         <div
                           key={st.id}
-                          className="grid grid-cols-12 gap-2 items-center p-2 rounded-lg bg-slate-50/70 border border-slate-200"
+                          className="grid grid-cols-12 gap-2 items-center p-2.5 rounded-xl bg-slate-50/80 border border-slate-200"
                         >
-                          <div className="col-span-4">
+                          <div className="col-span-5 sm:col-span-2">
                             <select
                               value={config.storeCanals?.[st.id] || st.canal}
                               onChange={(e) =>
                                 handleUpdateStoreCanal(st.id, e.target.value)
                               }
-                              className="w-full px-2 py-1.5 bg-sky-50 border border-sky-200 rounded-lg font-bold text-xs text-slate-950"
+                              className="w-full px-1.5 py-1.5 bg-sky-50 border border-sky-200 rounded-lg font-bold text-xs text-slate-950"
                             >
-                              <option value="FQ">FQ (Franquicia)</option>
-                              <option value="Q">Q (Quest)</option>
+                              <option value="FQ">FQ</option>
+                              <option value="Q">Q</option>
                             </select>
                           </div>
 
-                          <div className="col-span-3">
+                          <div className="col-span-5 sm:col-span-2">
                             <input
                               type="text"
                               value={codeInputVal}
@@ -5819,24 +6638,12 @@ export default function App() {
                                   handleCommitStoreCodeRename(st.id);
                                 }
                               }}
-                              title={`Tienda #${idx + 1}: edita el código y sal del campo para aplicar`}
+                              title={`Tienda #${idx + 1}: edita código y sal del campo`}
                               className="w-full px-2 py-1.5 bg-white border border-slate-300 rounded-lg font-extrabold text-xs uppercase text-slate-950"
                             />
                           </div>
 
-                          <div className="col-span-4">
-                            <input
-                              type="text"
-                              value={config.storeNames[st.id] ?? st.name}
-                              onChange={(e) =>
-                                handleUpdateStoreName(st.id, e.target.value)
-                              }
-                              placeholder="Nombre tienda"
-                              className="w-full px-2.5 py-1.5 bg-sky-50 border border-sky-200 rounded-lg font-bold text-xs text-slate-950"
-                            />
-                          </div>
-
-                          <div className="col-span-1 flex justify-end">
+                          <div className="col-span-2 sm:col-span-1 sm:order-last flex justify-end">
                             <button
                               type="button"
                               onClick={() => handleRemoveStore(st.id)}
@@ -5845,6 +6652,31 @@ export default function App() {
                             >
                               <Trash2 className="w-4 h-4" />
                             </button>
+                          </div>
+
+                          <div className="col-span-6 sm:col-span-3">
+                            <input
+                              type="text"
+                              value={config.storeNames[st.id] ?? st.name}
+                              onChange={(e) =>
+                                handleUpdateStoreName(st.id, e.target.value)
+                              }
+                              placeholder="Nombre tienda"
+                              className="w-full px-2 py-1.5 bg-sky-50 border border-sky-200 rounded-lg font-bold text-xs text-slate-950"
+                            />
+                          </div>
+
+                          <div className="col-span-6 sm:col-span-4 relative">
+                            <Phone className="w-3 h-3 text-emerald-700 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                            <input
+                              type="tel"
+                              value={phoneVal}
+                              onChange={(e) =>
+                                handleUpdateStorePhone(st.id, e.target.value)
+                              }
+                              placeholder="WhatsApp (300...)"
+                              className="w-full pl-6 pr-2 py-1.5 bg-emerald-50/50 border border-emerald-200 rounded-lg font-bold text-xs text-slate-950"
+                            />
                           </div>
                         </div>
                       );
@@ -5855,10 +6687,10 @@ export default function App() {
                     <button
                       type="button"
                       onClick={handleSaveAllParams}
-                      className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-extrabold bg-[#0F172A] hover:bg-slate-800 text-white cursor-pointer"
+                      className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-extrabold bg-[#0F172A] hover:bg-slate-800 text-white cursor-pointer"
                     >
                       <Save className="w-3.5 h-3.5" />
-                      <span>Guardar cambios de tiendas</span>
+                      <span>Guardar tiendas y WhatsApp</span>
                     </button>
                   </div>
                 </div>
@@ -5871,11 +6703,10 @@ export default function App() {
                     CALENDARIO MANUAL DE ACTIVACIONES ({activeMonthName} {config.year})
                   </span>
                   <span className="text-[11px] font-bold text-teal-800">
-                    {monthUniqueEvents.activations.length} activación(es) activa(s)
+                    {monthUniqueEvents.activations.length} activación(es)
                   </span>
                 </div>
 
-                {/* ASIGNACIÓN RÁPIDA POR SEMANA O RANGO DE DÍAS */}
                 <form
                   onSubmit={handleApplyWeeklyActivation}
                   className="p-3.5 bg-teal-50/50 border-b border-slate-200 space-y-2.5"
@@ -5913,7 +6744,7 @@ export default function App() {
                         list="eventos-comerciales-sugeridos"
                         value={weeklyEventText}
                         onChange={(e) => setWeeklyEventText(e.target.value)}
-                        placeholder="Ej: 2x1 Jeans, Black Days, Bono El Corral..."
+                        placeholder="Ej: 2x1 Jeans, Black Days..."
                         className="w-full px-2.5 py-1.5 bg-white border border-teal-300 rounded-lg text-xs font-bold text-slate-950 focus:outline-none focus:ring-2 focus:ring-teal-500"
                       />
                     </div>
@@ -5955,7 +6786,7 @@ export default function App() {
 
                   <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px] text-slate-600">
                     <span>
-                      Todo texto distinto a <strong>Día Regular / Fin de Semana / Festivo</strong> se mide automáticamente como <strong>Activación</strong>.
+                      Todo texto distinto a <strong>Día Regular / Fin de Semana / Festivo</strong> cuenta como <strong>Activación</strong>.
                     </span>
                     <button
                       type="button"
@@ -5967,7 +6798,6 @@ export default function App() {
                   </div>
                 </form>
 
-                {/* SUGERENCIAS REUTILIZABLES PARA CADA DÍA */}
                 <datalist id="eventos-comerciales-sugeridos">
                   {eventSuggestions.map((ev) => (
                     <option key={ev} value={ev} />
