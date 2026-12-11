@@ -82,6 +82,7 @@ import {
   fmtInt,
 } from './data';
 import { useCloudSync } from './useCloudSync';
+import AiAnalystModal from './AiAnalystModal';
 
 const FIRESTORE_RULES_SNIPPET = `rules_version = '2';
 service cloud.firestore {
@@ -407,6 +408,7 @@ export default function App() {
   const [bulkDailyIncludePpto, setBulkDailyIncludePpto] = useState(false);
 
   const [whatsappModalOpen, setWhatsappModalOpen] = useState(false);
+  const [aiModalOpen, setAiModalOpen] = useState(false);
   const [sentWhatsAppIds, setSentWhatsAppIds] = useState({});
   const [copiedKey, setCopiedKey] = useState(null);
   const [mobileActionsOpen, setMobileActionsOpen] = useState(false);
@@ -2956,7 +2958,21 @@ export default function App() {
           <span className="text-xs sm:text-sm font-medium">{toast}</span>
         </div>
       )}
-
+{/* MODAL: PREGÚNTALE A LA IA (ANALISTA COMERCIAL EN VIVO) */}
+      <AiAnalystModal
+        isOpen={aiModalOpen}
+        onClose={() => setAiModalOpen(false)}
+        analytics={analytics}
+        config={config}
+        dateRangeLabel={dateRangeLabel}
+        activeScopeLabel={activeScopeLabel}
+        activeMonthName={activeMonthName}
+        effectiveStartDay={effectiveStartDay}
+        effectiveCutoffDay={effectiveCutoffDay}
+        daysCount={daysCount}
+        activationFilterLabel={getActivationFilterLabel()}
+      />
+      
       {/* MODAL DE CONFIRMACIÓN */}
       {confirmModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4">
@@ -3668,6 +3684,16 @@ export default function App() {
             <div className="flex md:hidden items-center gap-1.5 relative">
               <button
                 type="button"
+                onClick={() => setAiModalOpen(true)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-extrabold bg-[#0D9488] hover:bg-teal-700 text-white shadow-xs cursor-pointer"
+                title="Pregúntale a la IA"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>IA</span>
+              </button>
+              
+              <button
+                type="button"
                 onClick={() => setWhatsappModalOpen(true)}
                 className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-extrabold bg-[#059669] hover:bg-emerald-700 text-white shadow-xs cursor-pointer"
               >
@@ -3749,6 +3775,16 @@ export default function App() {
 
             {/* DERECHA PC: BARRA COMPLETA */}
             <div className="hidden md:flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setAiModalOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-extrabold bg-[#0D9488] hover:bg-teal-700 text-white shadow-xs transition-all cursor-pointer"
+                title="Abrir Analista IA con respuestas sobre presupuesto, ventas, KPIs y variaciones"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Pregúntale a la IA</span>
+              </button>
+              
               <button
                 onClick={() => setBulkModalOpen(true)}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-extrabold bg-[#4F46E5] hover:bg-indigo-700 text-white shadow-xs transition-colors cursor-pointer"
