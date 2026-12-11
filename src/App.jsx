@@ -2041,11 +2041,41 @@ export default function App() {
 
   const buildExecutiveWhatsAppMessage = () => {
     const bossName = (config.managerName || 'Clara').trim();
+    const prevYear = (Number(config.year) || 2026) - 1;
     const canalTitle = CANAL_LABELS[canalFilter] || canalFilter;
     const scopeTitle =
       storeFilter === 'ALL'
         ? `${canalTitle} (${visibleStores.length} tiendas)`
         : config.storeNames[storeFilter] || storeFilter;
+
+    const yoyZoneLine =
+      analytics.lySalesCutoff > 0
+        ? `• Variación vs ${prevYear}: *${fmtPct(
+            analytics.varSalesYoY,
+            1,
+            true
+          )}* (${fmtMillions(analytics.cumSalesCutoff, 1)} vs ${fmtMillions(
+            analytics.lySalesCutoff,
+            1
+          )} en ${prevYear})`
+        : `• Variación vs ${prevYear}: *Sin base ${prevYear} cargada*`;
+
+    const yoyDriversLine =
+      analytics.lySalesCutoff > 0
+        ? `• KPIs vs ${prevYear}: Unds *${fmtPct(
+            analytics.varUnitsYoY,
+            1,
+            true
+          )}* | Fact *${fmtPct(
+            analytics.varTicketsYoY,
+            1,
+            true
+          )}* | APF *${fmtPct(
+            analytics.varAPFYoY,
+            1,
+            true
+          )}* | PPF *${fmtPct(analytics.varPPFYoY, 1, true)}*`
+        : null;
 
     const convLeverLine = analytics.hasTrafficScope
       ? `• Conversión (solo Q): *${fmtPct(
@@ -2076,6 +2106,10 @@ export default function App() {
             2
           )})`
         : 'En meta ✓';
+      const yoyStoreTxt =
+        st.salesLY > 0
+          ? `Var ${prevYear}: *${fmtPct(st.varSalesYoY, 1, true)}*`
+          : `Var ${prevYear}: N/A`;
       const kpiTxt = st.hasSensor
         ? `Conv ${
             st.conversion !== null ? fmtPct(st.conversion, 1) : '0.0%'
@@ -2086,14 +2120,14 @@ export default function App() {
         st.impactNet,
         2,
         true
-      )}* | ${leverTxt} · ${kpiTxt}`;
+      )}* | ${yoyStoreTxt} | ${leverTxt} · ${kpiTxt}`;
     });
 
     const lines = [
       `Hola *${bossName}*, te comparto el reporte de *VENTA PERDIDA REAL* de *${config.zoneCode}* (${dateRangeLabel} · ${activeMonthName} ${config.year}).`,
       `▪ Vista: ${scopeTitle} | Filtro: ${getActivationFilterLabel()}`,
       ``,
-      `*1. RESUMEN DE VENTA PERDIDA*`,
+      `*1. RESUMEN DE VENTA PERDIDA Y VARIACIÓN ${prevYear}*`,
       `• Venta Perdida (−) / A Favor (+) Neta: *${fmtMillions(
         analytics.impactAllThree,
         2,
@@ -2109,6 +2143,8 @@ export default function App() {
         analytics.cumSalesCutoff,
         1
       )}* vs Ppto: *${fmtMillions(analytics.cumPptoCutoff, 1)}*`,
+      yoyZoneLine,
+      ...(yoyDriversLine ? [yoyDriversLine] : []),
       ``,
       `*2. IMPACTO POR PALANCA (REAL VS META)*`,
       convLeverLine,
@@ -2133,6 +2169,20 @@ export default function App() {
   };
 
   const buildStoreWhatsAppMessage = (st) => {
+    const prevYear = (Number(config.year) || 2026) - 1;
+
+    const yoyLine =
+      st.salesLY > 0
+        ? `• Variación vs ${prevYear}: *${fmtPct(
+            st.varSalesYoY,
+            1,
+            true
+          )}* (${fmtMillions(st.sales, 1)} vs ${fmtMillions(
+            st.salesLY,
+            1
+          )} en ${prevYear})`
+        : `• Variación vs ${prevYear}: *Sin base ${prevYear}*`;
+
     const convLine = st.hasSensor
       ? `• Conversión: *${
           st.conversion !== null ? fmtPct(st.conversion, 1) : '0.0%'
@@ -2153,7 +2203,7 @@ export default function App() {
       `Hola equipo *${st.name}*,`,
       `Te comparto el seguimiento de tu tienda (${dateRangeLabel} · ${activeMonthName} ${config.year}):`,
       ``,
-      `*1. PRESUPUESTO Y VENTA*`,
+      `*1. PRESUPUESTO, VENTA Y VARIACIÓN ${prevYear}*`,
       `• Ppto Mes: *${fmtMillions(st.monthPptoStore, 1)}*`,
       `• Ppto Rango (${dateRangeLabel}): *${fmtMillions(st.ppto, 1)}*`,
       `• Venta Rango: *${fmtMillions(st.sales, 1)}*`,
@@ -2166,9 +2216,7 @@ export default function App() {
       `• Día de corte (${cutoffDateFormatted}): Venta *${fmtCOP(
         st.cutoffSales
       )}* vs Ppto *${fmtCOP(st.cutoffPpto)}*`,
-      `• Crec. vs Año Pasado: *${
-        st.salesLY > 0 ? fmtPct(st.varSalesYoY, 1, true) : 'Sin base LY'
-      }*`,
+      yoyLine,
       ``,
       `*2. TUS KPIs COMERCIALES*`,
       ...(convLine ? [convLine] : []),
@@ -2196,7 +2244,7 @@ export default function App() {
 
     return lines.join('\n');
   };
-
+  
   const handleCopyText = async (text, keyLabel, toastMsg) => {
     let copied = false;
     try {
