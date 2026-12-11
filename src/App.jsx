@@ -2050,124 +2050,178 @@ export default function App() {
 
     const yoyZoneLine =
       analytics.lySalesCutoff > 0
-        ? `• Variación vs ${prevYear}: *${fmtPct(
+        ? `• Var. vs ${prevYear}: *${fmtPct(
             analytics.varSalesYoY,
             1,
             true
           )}* (${fmtMillions(analytics.cumSalesCutoff, 1)} vs ${fmtMillions(
             analytics.lySalesCutoff,
             1
-          )} en ${prevYear})`
-        : `• Variación vs ${prevYear}: *Sin base ${prevYear} cargada*`;
-
-    const yoyDriversLine =
-      analytics.lySalesCutoff > 0
-        ? `• KPIs vs ${prevYear}: Unds *${fmtPct(
-            analytics.varUnitsYoY,
-            1,
-            true
-          )}* | Fact *${fmtPct(
+          )}) · Unds *${fmtPct(analytics.varUnitsYoY, 1, true)}* | Fact *${fmtPct(
             analytics.varTicketsYoY,
             1,
             true
-          )}* | APF *${fmtPct(
-            analytics.varAPFYoY,
-            1,
-            true
           )}* | PPF *${fmtPct(analytics.varPPFYoY, 1, true)}*`
-        : null;
+        : `• Var. vs ${prevYear}: *Sin base ${prevYear} cargada*`;
+
+    const focusZoneTxt = analytics.topLosingLever
+      ? `*${analytics.topLosingLever.name}* (*${fmtMillions(
+          analytics.topLosingLever.impact,
+          2
+        )}*)`
+      : `*En meta ✓*`;
 
     const convLeverLine = analytics.hasTrafficScope
-      ? `• Conversión (solo Q): *${fmtPct(
+      ? `• Conv. (Q): *${fmtPct(
           analytics.cumConversion,
           1
-        )}* vs meta ${fmtPct(config.targetConversion, 1)} -> *${fmtMillions(
+        )}* vs ${fmtPct(config.targetConversion, 1)} -> *${fmtMillions(
           analytics.impactConv,
           2,
           true
         )}*`
-      : `• Conversión: *N/A* (vista FQ sin sensor de tráfico)`;
+      : `• Conv.: *N/A* (vista FQ sin sensor)`;
 
-    const focusZoneLine = analytics.topLosingLever
-      ? `• Mayor foco de pérdida: *${
-          analytics.topLosingLever.name
-        }* (*${fmtMillions(analytics.topLosingLever.impact, 2)}*)`
-      : `• Mayor foco de pérdida: *Ninguno (todos los KPIs en meta)*`;
+    // 1. Top 3 mejor cumplimiento
+    const storesWithPpto = analytics.storesList.filter((st) => st.ppto > 0);
+    const topBestComp = [...storesWithPpto]
+      .sort((a, b) => b.compliance - a.compliance)
+      .slice(0, 3);
+    const bestCompIds = new Set(topBestComp.map((st) => st.id));
 
-    const storesByLoss = [...analytics.storesList].sort(
-      (a, b) => a.impactNet - b.impactNet
-    );
+    // 2. Top 3 menor cumplimiento (evita repetir tiendas del Top 3 si hay más de 3)
+    const worstPool =
+      storesWithPpto.length > 3
+        ? storesWithPpto.filter((st) => !bestCompIds.has(st.id))
+        : storesWithPpto;
+    const topWorstComp = [...worstPool]
+      .sort((a, b) => a.compliance - b.compliance)
+      .slice(0, 3);
 
-    const storeLines = storesByLoss.map((st) => {
-      const icon = st.impactNet < -1 ? '▼' : '▲';
-      const leverTxt = st.topLosingLever
-        ? `Foco: *${st.topLosingLever.name}* (${fmtMillions(
-            st.topLosingLever.impact,
-            2
-          )})`
-        : 'En meta ✓';
-      const yoyStoreTxt =
-        st.salesLY > 0
-          ? `Var ${prevYear}: *${fmtPct(st.varSalesYoY, 1, true)}*`
-          : `Var ${prevYear}: N/A`;
-      const kpiTxt = st.hasSensor
-        ? `Conv ${
-            st.conversion !== null ? fmtPct(st.conversion, 1) : '0.0%'
-          } | APF ${fmtDec(st.apf, 2)} | PPF ${fmtCOP(st.ppf)}`
-        : `APF ${fmtDec(st.apf, 2)} | PPF ${fmtCOP(st.ppf)}`;
+    // 3. Top 3 que más decrecen vs año anterior
+    const hasAnyLY = analytics.storesList.some((st) => st.salesLY > 0);
+    const topDecreasing = analytics.storesList
+      .filter((st) => st.salesLY > 0 && st.varSalesYoY < 0)
+      .sort((a, b) => a.varSalesYoY - b.varSalesYoY)
+      .slice(0, 3);
 
-      return `${icon} *[${st.canal}] ${st.name}*: Neto *${fmtMillions(
-        st.impactNet,
-        2,
-        true
-      )}* | ${yoyStoreTxt} | ${leverTxt} · ${kpiTxt}`;
-    });
+    // 4. Top 3 con mayor oportunidad por indicador (palanca con mayor venta perdida)
+    const topOpportunity = analytics.storesList
+      .filter((st) => st.topLosingLever !== null)
+      .sort((a, b) => a.topLosingLever.impact - b.topLosingLever.impact)
+      .slice(0, 3);
+
+    const getLeverDetailTxt = (st) => {
+      if (!st.topLosingLever) return '';
+      if (st.topLosingLever.name === 'Conversión') {
+        return `Conv ${fmtPct(st.conversion || 0, 1)} vs ${fmtPct(
+          config.targetConversion,
+          1
+        )}`;
+      }
+      if (st.topLosingLever.name === 'APF') {
+        return `APF ${fmtDec(st.apf, 2)} vs ${fmtDec(config.targetAPF, 2)}`;
+      }
+      return `PPF ${fmtCOP(st.ppf)} vs ${fmtCOP(config.targetPPF)}`;
+    };
+
+    const bestCompLines =
+      topBestComp.length > 0
+        ? topBestComp.map(
+            (st) =>
+              `▲ *${st.name}*: *${fmtPct(st.compliance, 1)}* (${fmtMillions(
+                st.debt,
+                1,
+                true
+              )})`
+          )
+        : [`• Sin presupuesto cargado en el rango.`];
+
+    const worstCompLines =
+      topWorstComp.length > 0
+        ? topWorstComp.map(
+            (st) =>
+              `▼ *${st.name}*: *${fmtPct(st.compliance, 1)}* (${fmtMillions(
+                st.debt,
+                1,
+                true
+              )})`
+          )
+        : [`• Sin tiendas por debajo.`];
+
+    const decreasingLines =
+      topDecreasing.length > 0
+        ? topDecreasing.map(
+            (st) =>
+              `▼ *${st.name}*: *${fmtPct(st.varSalesYoY, 1, true)}* (${fmtMillions(
+                st.sales,
+                1
+              )} vs ${fmtMillions(st.salesLY, 1)})`
+          )
+        : [
+            hasAnyLY
+              ? `✓ Ninguna tienda decrece vs ${prevYear}.`
+              : `• Sin base ${prevYear} cargada.`,
+          ];
+
+    const opportunityLines =
+      topOpportunity.length > 0
+        ? topOpportunity.map(
+            (st) =>
+              `▼ *${st.name}*: *${st.topLosingLever.name}* (${fmtMillions(
+                st.topLosingLever.impact,
+                2
+              )}) · ${getLeverDetailTxt(st)}`
+          )
+        : [`✓ Todas las tiendas están en meta en sus indicadores.`];
 
     const lines = [
-      `Hola *${bossName}*, te comparto el reporte de *VENTA PERDIDA REAL* de *${config.zoneCode}* (${dateRangeLabel} · ${activeMonthName} ${config.year}).`,
+      `Hola *${bossName}*, reporte ejecutivo de *${config.zoneCode}* (${dateRangeLabel} · ${activeMonthName} ${config.year}).`,
       `▪ Vista: ${scopeTitle} | Filtro: ${getActivationFilterLabel()}`,
       ``,
-      `*1. RESUMEN DE VENTA PERDIDA Y VARIACIÓN ${prevYear}*`,
-      `• Venta Perdida (−) / A Favor (+) Neta: *${fmtMillions(
+      `*1. RESUMEN EJECUTIVO*`,
+      `• Venta: *${fmtMillions(analytics.cumSalesCutoff, 1)}* vs Ppto *${fmtMillions(
+        analytics.cumPptoCutoff,
+        1
+      )}* (*${fmtPct(analytics.cumCompliance, 1)}* | Brecha *${fmtMillions(
+        analytics.cumDebt,
+        1,
+        true
+      )}*)`,
+      yoyZoneLine,
+      `• Venta Perdida Neta: *${fmtMillions(
         analytics.impactAllThree,
         2,
         true
-      )}*`,
-      focusZoneLine,
-      `• Brecha vs Ppto (Deuda/Colchón): *${fmtMillions(
-        analytics.cumDebt,
-        2,
-        true
-      )}* (Cumpl. *${fmtPct(analytics.cumCompliance, 1)}*)`,
-      `• Venta Acum.: *${fmtMillions(
-        analytics.cumSalesCutoff,
-        1
-      )}* vs Ppto: *${fmtMillions(analytics.cumPptoCutoff, 1)}*`,
-      yoyZoneLine,
-      ...(yoyDriversLine ? [yoyDriversLine] : []),
+      )}* | Foco zona: ${focusZoneTxt}`,
       ``,
-      `*2. IMPACTO POR PALANCA (REAL VS META)*`,
+      `*2. PALANCAS (REAL VS META)*`,
       convLeverLine,
-      `• APF (Art./Fact.): *${fmtDec(analytics.cumAPF, 2)}* vs meta ${fmtDec(
+      `• APF: *${fmtDec(analytics.cumAPF, 2)}* vs ${fmtDec(
         config.targetAPF,
         2
       )} -> *${fmtMillions(analytics.impactAPF, 2, true)}*`,
-      `• PPF (Ticket Prom.): *${fmtCOP(analytics.cumPPF)}* vs meta ${fmtCOP(
+      `• PPF: *${fmtCOP(analytics.cumPPF)}* vs ${fmtCOP(
         config.targetPPF
       )} -> *${fmtMillions(analytics.impactPPF, 2, true)}*`,
-      `• Efecto PPA (Precio/Art.): *${fmtCOP(analytics.cumPPA)}* vs meta ${fmtCOP(
-        analytics.ppaTarget
-      )} -> *${fmtMillions(analytics.impactPPA, 2, true)}*`,
       ``,
-      `*3. RANKING POR TIENDA (DE MAYOR A MENOR VENTA PERDIDA)*`,
-      ...storeLines,
+      `*3. TOP 3 MEJOR CUMPLIMIENTO*`,
+      ...bestCompLines,
+      ``,
+      `*4. TOP 3 MENOR CUMPLIMIENTO*`,
+      ...worstCompLines,
+      ``,
+      `*5. TOP 3 MAYOR DECRECIMIENTO VS ${prevYear}*`,
+      ...decreasingLines,
+      ``,
+      `*6. TOP 3 MAYOR OPORTUNIDAD POR INDICADOR*`,
+      ...opportunityLines,
       ``,
       `Quedo atento a tus comentarios.`,
     ];
 
     return lines.join('\n');
   };
-
   const buildStoreWhatsAppMessage = (st) => {
     const prevYear = (Number(config.year) || 2026) - 1;
 
