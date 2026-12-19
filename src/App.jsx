@@ -243,6 +243,121 @@ function SortTh({
   );
 }
 
+function splitStoreAxisLabel(rawName) {
+  const text = String(rawName || '').trim();
+  const match = text.match(/^(FQ\s*\d+|Q\s*\d+)\s*[-–]?\s*(.*)$/i);
+  if (!match) {
+    const words = text.split(/\s+/).filter(Boolean);
+    return words.length > 2
+      ? [words.slice(0, 2).join(' '), words.slice(2, 4).join(' ')]
+      : [text];
+  }
+  const code = match[1].replace(/\s+/g, '').toUpperCase();
+  const rest = (match[2] || '').trim();
+  if (!rest) return [code];
+
+  const parts = rest
+    .split(/\s*[-–]\s*/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+
+  let place = parts[0] || rest;
+  if (
+    parts.length >= 2 &&
+    /^bogot[aá]$/i.test(
+      parts[0].normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    )
+  ) {
+    place = parts[1].replace(/^c\.?\s*c\.?\s*/i, '').trim();
+  }
+
+  place = place
+    .replace(/^san\s+jos[eé]\s+del\s+guaviare$/i, 'San José G.')
+    .replace(/^puerto\s+carre[nñ]o$/i, 'Pto. Carreño')
+    .replace(/^plaza\s+de\s+las\s+am[eé]ricas$/i, 'Plaza Américas')
+    .replace(/^outlet\s+las\s+am[eé]ricas$/i, 'Outlet Américas');
+
+  const words = place.split(/\s+/).filter(Boolean);
+  if (place.length <= 14 || words.length <= 1) {
+    return [code, place];
+  }
+  const mid = Math.ceil(words.length / 2);
+  return [code, words.slice(0, mid).join(' '), words.slice(mid).join(' ')];
+}
+
+function createStoreAxisTick(isMobile) {
+  return function StoreAxisTick({ x, y, payload }) {
+    const lines = splitStoreAxisLabel(payload?.value);
+    if (isMobile) {
+      return (
+        <g transform={`translate(${x},${y + 6})`}>
+          <text
+            x={0}
+            y={0}
+            dy={8}
+            textAnchor="end"
+            transform="rotate(-40)"
+            fill="#0F172A"
+            fontSize={9}
+            fontWeight={800}
+          >
+            {lines[0]}
+          </text>
+        </g>
+      );
+    }
+    return (
+      <g transform={`translate(${x},${y + 8})`}>
+        {lines.map((line, idx) => (
+          <text
+            key={idx}
+            x={0}
+            y={idx * 12}
+            dy={6}
+            textAnchor="middle"
+            fill={idx === 0 ? '#0F172A' : '#475569'}
+            fontSize={idx === 0 ? 10.5 : 9.5}
+            fontWeight={idx === 0 ? 800 : 600}
+          >
+            {line}
+          </text>
+        ))}
+      </g>
+    );
+  };
+}
+
+function createEventAxisTick(isMobile) {
+  return function EventAxisTick({ x, y, payload }) {
+    const raw = String(payload?.value || '').trim();
+    const maxLen = isMobile ? 12 : 20;
+    let lines = [raw];
+    if (raw.length > maxLen) {
+      const words = raw.split(/\s+/).filter(Boolean);
+      const mid = Math.ceil(words.length / 2);
+      lines = [words.slice(0, mid).join(' '), words.slice(mid).join(' ')];
+    }
+    return (
+      <g transform={`translate(${x},${y + 8})`}>
+        {lines.map((line, idx) => (
+          <text
+            key={idx}
+            x={0}
+            y={idx * 13}
+            dy={6}
+            textAnchor="middle"
+            fill="#0F172A"
+            fontSize={isMobile ? 10 : 11.5}
+            fontWeight={700}
+          >
+            {line}
+          </text>
+        ))}
+      </g>
+    );
+  };
+}
+
 const MODERN_TOOLTIP_STYLE = {
   backgroundColor: 'rgba(255, 255, 255, 0.98)',
   borderRadius: '12px',
@@ -2952,7 +3067,7 @@ export default function App() {
   const apfReplay = useChartReplay(effectiveStartDay, effectiveCutoffDay, 380);
   const ppfReplay = useChartReplay(effectiveStartDay, effectiveCutoffDay, 380);
   const yoyReplay = useChartReplay(effectiveStartDay, effectiveCutoffDay, 380);
-  const rankingReplay = useChartReplay(effectiveStartDay, effectiveCutoffDay, 2550);
+  const rankingReplay = useChartReplay(effectiveStartDay, effectiveCutoffDay, 3650);
 
   const salesChartPlotData = useMemo(
     () =>
@@ -4524,16 +4639,18 @@ export default function App() {
                   </div>
                 </div>
 
+                {/* PPTO VS VENTA POR ACTIVACIÓN / EVENTO ($M) — TODAS LAS ETIQUETAS Y NOMBRES LIMPIOS */}
                 <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-sm">
-                  <h3 className="text-center text-sm sm:text-base font-extrabold text-slate-950 mb-3">
+                  <h3 className="text-center text-sm sm:text-base font-extrabold text-slate-950 mb-1">
                     Ppto vs Venta por activación / evento ($M)
                   </h3>
                   <div className="h-72 sm:h-80 w-full">
                     <ResponsiveContainer width="100%" height="100%">
                       <BarChart
                         data={analytics.eventSummary}
-                        margin={{ top: 24, right: 12, left: isMobile ? -6 : 4, bottom: 26 }}
-                        barGap={5}
+                        margin={{ top: 10, right: 16, left: isMobile ? -4 : 8, bottom: 18 }}
+                        barGap={10}
+                        barCategoryGap="24%"
                       >
                         <defs>
                           <linearGradient id="gradEvPpto" x1="0" y1="0" x2="0" y2="1">
@@ -4548,52 +4665,65 @@ export default function App() {
                         <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
                         <XAxis
                           dataKey="event"
-                          tick={{
-                            fill: '#09090B',
-                            fontSize: isMobile ? 9.5 : 10.5,
-                            fontWeight: 700,
-                          }}
                           interval={0}
-                          angle={-15}
-                          textAnchor="end"
-                          height={48}
+                          height={40}
+                          tickLine={false}
+                          tick={createEventAxisTick(isMobile)}
                         />
                         <YAxis
+                          domain={[0, (dataMax) => Math.ceil((dataMax || 10) * 1.16)]}
                           tickFormatter={(v) => `$${v.toFixed(0)}M`}
                           tick={{
                             fill: '#09090B',
                             fontSize: isMobile ? 10 : 11,
                             fontWeight: 600,
                           }}
-                          width={isMobile ? 44 : 50}
+                          width={isMobile ? 44 : 52}
                         />
                         <Tooltip
                           formatter={(val, name) => [`$${Number(val).toFixed(1)}M`, name]}
                           contentStyle={MODERN_TOOLTIP_STYLE}
                         />
-                        <Legend wrapperStyle={{ fontSize: '11px', paddingTop: '6px', fontWeight: 700 }} />
+                        <Legend
+                          verticalAlign="top"
+                          align="center"
+                          height={34}
+                          wrapperStyle={{ fontSize: '11.5px', fontWeight: 700 }}
+                        />
                         <Bar
                           dataKey="pptoM"
                           name="Ppto ($M)"
                           fill="url(#gradEvPpto)"
-                          maxBarSize={38}
+                          maxBarSize={44}
                           radius={[6, 6, 0, 0]}
-                        />
+                        >
+                          <LabelList
+                            dataKey="pptoM"
+                            position="top"
+                            offset={6}
+                            formatter={(v) => (v > 0 ? `$${v}M` : '')}
+                            style={{
+                              fill: '#475569',
+                              fontSize: isMobile ? 9.5 : 11,
+                              fontWeight: 800,
+                            }}
+                          />
+                        </Bar>
                         <Bar
                           dataKey="salesM"
                           name="Venta ($M)"
                           fill="url(#gradEvSales)"
-                          maxBarSize={38}
+                          maxBarSize={44}
                           radius={[6, 6, 0, 0]}
                         >
                           <LabelList
                             dataKey="salesM"
                             position="top"
-                            offset={5}
+                            offset={6}
                             formatter={(v) => (v > 0 ? `$${v}M` : '')}
                             style={{
                               fill: '#0D9488',
-                              fontSize: isMobile ? 9.5 : 10.5,
+                              fontSize: isMobile ? 9.5 : 11,
                               fontWeight: 800,
                             }}
                           />
@@ -5436,11 +5566,12 @@ export default function App() {
                 </div>
               </div>
 
+              {/* PPTO VS VENTA POR TIENDA ($M) — TODAS LAS ETIQUETAS Y NOMBRES EN 2 LÍNEAS LIMPIAS */}
               <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-sm">
-                <h3 className="text-center text-sm sm:text-base font-extrabold text-slate-950 mb-3">
+                <h3 className="text-center text-sm sm:text-base font-extrabold text-slate-950 mb-1">
                   Ppto vs Venta por tienda ($M)
                 </h3>
-                <div className="h-80 sm:h-[420px] w-full">
+                <div className="h-80 sm:h-[430px] w-full">
                   <ResponsiveContainer width="100%" height="100%">
                     <BarChart
                       data={analytics.storesList.map((s) => ({
@@ -5449,12 +5580,13 @@ export default function App() {
                         salesM: Number((s.sales / 1_000_000).toFixed(1)),
                       }))}
                       margin={{
-                        top: 24,
-                        right: 12,
+                        top: 10,
+                        right: 16,
                         left: isMobile ? -4 : 10,
-                        bottom: isMobile ? 48 : 56,
+                        bottom: isMobile ? 16 : 12,
                       }}
                       barGap={4}
+                      barCategoryGap="16%"
                     >
                       <defs>
                         <linearGradient id="gradStorePpto" x1="0" y1="0" x2="0" y2="1">
@@ -5469,17 +5601,13 @@ export default function App() {
                       <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
                       <XAxis
                         dataKey="name"
-                        angle={-30}
-                        textAnchor="end"
                         interval={0}
-                        height={isMobile ? 56 : 66}
-                        tick={{
-                          fontSize: isMobile ? 9 : 10.5,
-                          fontWeight: 700,
-                          fill: '#09090B',
-                        }}
+                        height={isMobile ? 48 : 44}
+                        tickLine={false}
+                        tick={createStoreAxisTick(isMobile)}
                       />
                       <YAxis
+                        domain={[0, (dataMax) => Math.ceil((dataMax || 10) * 1.15)]}
                         tickFormatter={(v) => `$${v}M`}
                         tick={{
                           fontSize: isMobile ? 10 : 11,
@@ -5492,30 +5620,53 @@ export default function App() {
                         formatter={(v, n) => [`$${Number(v).toFixed(1)}M`, n]}
                         contentStyle={MODERN_TOOLTIP_STYLE}
                       />
-                      <Legend wrapperStyle={{ fontSize: '11px', fontWeight: 700 }} />
+                      <Legend
+                        verticalAlign="top"
+                        align="center"
+                        height={34}
+                        wrapperStyle={{ fontSize: '11.5px', fontWeight: 700 }}
+                      />
                       <Bar
                         dataKey="pptoM"
                         name="Ppto rango ($M)"
                         fill="url(#gradStorePpto)"
-                        maxBarSize={36}
+                        maxBarSize={32}
                         radius={[6, 6, 0, 0]}
-                      />
+                      >
+                        <LabelList
+                          dataKey="pptoM"
+                          position="top"
+                          offset={5}
+                          formatter={(v) =>
+                            v > 0 ? (isMobile ? `${Math.round(v)}` : `$${v}M`) : ''
+                          }
+                          style={{
+                            fill: '#475569',
+                            fontSize: isMobile ? 8 : 9.5,
+                            fontWeight: 700,
+                          }}
+                        />
+                      </Bar>
                       <Bar
                         dataKey="salesM"
                         name="Venta rango ($M)"
                         fill="url(#gradStoreSales)"
-                        maxBarSize={36}
+                        maxBarSize={32}
                         radius={[6, 6, 0, 0]}
                       >
-                        {!isMobile && (
-                          <LabelList
-                            dataKey="salesM"
-                            position="top"
-                            offset={6}
-                            formatter={(v) => (v > 0 ? `$${v}M` : '')}
-                            style={{ fill: '#0284C7', fontSize: 10.5, fontWeight: 800 }}
-                          />
-                        )}
+                        <LabelList
+                          dataKey="salesM"
+                          position="top"
+                          offset={5}
+                          formatter={(v) =>
+                            v > 0 ? (isMobile ? `${Math.round(v)}` : `$${v}M`) : ''
+                          }
+                          style={{
+                            fill: '#0284C7',
+                            fontSize: isMobile ? 8 : 9.5,
+                            fontWeight: 800,
+                          }}
+                        />
                       </Bar>
                     </BarChart>
                   </ResponsiveContainer>
@@ -7648,4 +7799,3 @@ export default function App() {
     </div>
   );
 }
-
