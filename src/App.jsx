@@ -83,6 +83,13 @@ import {
 } from './data';
 import { useCloudSync } from './useCloudSync';
 import AiAnalystModal from './AiAnalystModal';
+import {
+  useChartReplay,
+  ChartReplayButton,
+  maskDailySeries,
+  computeFixedMaxDomain,
+  computeRankingReplayData,
+} from './ChartReplayControl';
 
 const FIRESTORE_RULES_SNIPPET = `rules_version = '2';
 service cloud.firestore {
@@ -1320,7 +1327,7 @@ export default function App() {
     return 'Todos los días';
   };
 
-// ============================================================================
+  // ============================================================================
   // MOTOR DE CÁLCULOS FINANCIEROS, ACTIVACIONES Y RANGO DESDE — HASTA
   // ============================================================================
 
@@ -2023,7 +2030,7 @@ export default function App() {
   ]);
 
   // ============================================================================
-  // GENERADORES DE MENSAJES WHATSAPP (CLARA ENFOCADO EN VENTA PERDIDA + TIENDAS)
+  // GENERADORES DE MENSAJES WHATSAPP (CLARA EJECUTIVO TOP 3 + TIENDAS CON VAR 2025)
   // ============================================================================
 
   const startDateFormatted = `${String(effectiveStartDay).padStart(
@@ -2224,6 +2231,7 @@ export default function App() {
 
     return lines.join('\n');
   };
+
   const buildStoreWhatsAppMessage = (st) => {
     const prevYear = (Number(config.year) || 2026) - 1;
 
@@ -2300,7 +2308,7 @@ export default function App() {
 
     return lines.join('\n');
   };
-  
+
   const handleCopyText = async (text, keyLabel, toastMsg) => {
     let copied = false;
     try {
@@ -2938,6 +2946,78 @@ export default function App() {
     [analytics.daily, effectiveCutoffDay]
   );
 
+  // Reproductores individuales de avance mensual por gráfico (Opción 1)
+  const salesReplay = useChartReplay(effectiveStartDay, effectiveCutoffDay, 380);
+  const convReplay = useChartReplay(effectiveStartDay, effectiveCutoffDay, 380);
+  const apfReplay = useChartReplay(effectiveStartDay, effectiveCutoffDay, 380);
+  const ppfReplay = useChartReplay(effectiveStartDay, effectiveCutoffDay, 380);
+  const yoyReplay = useChartReplay(effectiveStartDay, effectiveCutoffDay, 380);
+  const rankingReplay = useChartReplay(effectiveStartDay, effectiveCutoffDay, 550);
+
+  const salesChartPlotData = useMemo(
+    () =>
+      salesReplay.isActive
+        ? maskDailySeries(dailyAreaSalesData, salesReplay.activeEndDay, ['salesPlot'])
+        : dailyAreaSalesData,
+    [dailyAreaSalesData, salesReplay.isActive, salesReplay.activeEndDay]
+  );
+
+  const salesYDomain = useMemo(
+    () => computeFixedMaxDomain(dailyAreaSalesData, ['ppto', 'salesPlot'], 1.12),
+    [dailyAreaSalesData]
+  );
+
+  const convChartPlotData = useMemo(
+    () =>
+      convReplay.isActive
+        ? maskDailySeries(dailyTrendData, convReplay.activeEndDay, ['conv'])
+        : dailyTrendData,
+    [dailyTrendData, convReplay.isActive, convReplay.activeEndDay]
+  );
+  const convYDomain = useMemo(
+    () => computeFixedMaxDomain(dailyTrendData, ['conv'], 1.15),
+    [dailyTrendData]
+  );
+
+  const apfChartPlotData = useMemo(
+    () =>
+      apfReplay.isActive
+        ? maskDailySeries(dailyTrendData, apfReplay.activeEndDay, ['apf'])
+        : dailyTrendData,
+    [dailyTrendData, apfReplay.isActive, apfReplay.activeEndDay]
+  );
+  const apfYDomain = useMemo(
+    () => computeFixedMaxDomain(dailyTrendData, ['apf'], 1.15),
+    [dailyTrendData]
+  );
+
+  const ppfChartPlotData = useMemo(
+    () =>
+      ppfReplay.isActive
+        ? maskDailySeries(dailyTrendData, ppfReplay.activeEndDay, ['ppf'])
+        : dailyTrendData,
+    [dailyTrendData, ppfReplay.isActive, ppfReplay.activeEndDay]
+  );
+  const ppfYDomain = useMemo(
+    () => computeFixedMaxDomain(dailyTrendData, ['ppf'], 1.15),
+    [dailyTrendData]
+  );
+
+  const yoyChartPlotData = useMemo(
+    () =>
+      yoyReplay.isActive
+        ? maskDailySeries(dailyAreaSalesData, yoyReplay.activeEndDay, [
+            'salesPlot',
+            'salesLYPlot',
+          ])
+        : dailyAreaSalesData,
+    [dailyAreaSalesData, yoyReplay.isActive, yoyReplay.activeEndDay]
+  );
+  const yoyYDomain = useMemo(
+    () => computeFixedMaxDomain(dailyAreaSalesData, ['salesPlot', 'salesLYPlot'], 1.12),
+    [dailyAreaSalesData]
+  );
+
   const sentStoresCount = useMemo(
     () =>
       analytics.allStoresMetrics.filter((st) => Boolean(sentWhatsAppIds[st.id]))
@@ -2945,7 +3025,7 @@ export default function App() {
     [analytics.allStoresMetrics, sentWhatsAppIds]
   );
 
-// ============================================================================
+  // ============================================================================
   // RENDERIZADO PRINCIPAL
   // ============================================================================
 
@@ -2958,7 +3038,8 @@ export default function App() {
           <span className="text-xs sm:text-sm font-medium">{toast}</span>
         </div>
       )}
-{/* MODAL: PREGÚNTALE A LA IA (ANALISTA COMERCIAL EN VIVO) */}
+
+      {/* MODAL: PREGÚNTALE A LA IA (COACH COMERCIAL QUEST / SERVICE EN VIVO) */}
       <AiAnalystModal
         isOpen={aiModalOpen}
         onClose={() => setAiModalOpen(false)}
@@ -2972,7 +3053,7 @@ export default function App() {
         daysCount={daysCount}
         activationFilterLabel={getActivationFilterLabel()}
       />
-      
+
       {/* MODAL DE CONFIRMACIÓN */}
       {confirmModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4">
@@ -3032,7 +3113,7 @@ export default function App() {
                     Centro de Envío WhatsApp · {dateRangeLabel}
                   </h3>
                   <p className="text-[11px] sm:text-xs text-slate-300">
-                    Envía en 1 clic el informe de Venta Perdida Real a {config.managerName || 'Clara'} y el reporte personalizado a cada tienda.
+                    Envía en 1 clic el informe directivo Top 3 a {config.managerName || 'Clara'} y el reporte personalizado a cada tienda.
                   </p>
                 </div>
               </div>
@@ -3071,7 +3152,7 @@ export default function App() {
                 </div>
 
                 <p className="text-xs text-slate-700">
-                  Enfocado en <strong>Venta Perdida Real</strong> ({activeScopeLabel}): pérdida neta, impacto por palanca (Conv., APF, PPF, PPA) y ranking de tiendas de mayor a menor pérdida.
+                  Reporte directivo resumido ({activeScopeLabel}): cumplimiento, variación vs año anterior, <strong>Venta Perdida Real</strong> y los 4 bloques <strong>Top 3</strong> (mejor/menor cumplimiento, mayor decrecimiento y mayor oportunidad por indicador).
                 </p>
 
                 <div className="flex flex-wrap items-center gap-2">
@@ -3097,7 +3178,7 @@ export default function App() {
                       handleCopyText(
                         buildExecutiveWhatsAppMessage(),
                         'MANAGER',
-                        `Reporte de Venta Perdida para ${config.managerName || 'Clara'} copiado.`
+                        `Reporte ejecutivo para ${config.managerName || 'Clara'} copiado.`
                       )
                     }
                     className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-emerald-100 text-slate-950 border border-emerald-300 text-xs font-bold cursor-pointer"
@@ -3680,7 +3761,7 @@ export default function App() {
               </button>
             </div>
 
-            {/* DERECHA MÓVIL: BOTÓN WHATSAPP + MENÚ COMPACTO ACCIONES */}
+            {/* DERECHA MÓVIL: BOTÓN IA + WHATSAPP + MENÚ COMPACTO ACCIONES */}
             <div className="flex md:hidden items-center gap-1.5 relative">
               <button
                 type="button"
@@ -3691,7 +3772,7 @@ export default function App() {
                 <Sparkles className="w-3.5 h-3.5" />
                 <span>IA</span>
               </button>
-              
+
               <button
                 type="button"
                 onClick={() => setWhatsappModalOpen(true)}
@@ -3779,12 +3860,12 @@ export default function App() {
                 type="button"
                 onClick={() => setAiModalOpen(true)}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-extrabold bg-[#0D9488] hover:bg-teal-700 text-white shadow-xs transition-all cursor-pointer"
-                title="Abrir Analista IA con respuestas sobre presupuesto, ventas, KPIs y variaciones"
+                title="Abrir Coach Comercial IA con planes SERVICE y análisis en vivo"
               >
                 <Sparkles className="w-3.5 h-3.5" />
                 <span>Pregúntale a la IA</span>
               </button>
-              
+
               <button
                 onClick={() => setBulkModalOpen(true)}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-extrabold bg-[#4F46E5] hover:bg-indigo-700 text-white shadow-xs transition-colors cursor-pointer"
@@ -4226,20 +4307,27 @@ export default function App() {
               </div>
             </div>
 
-            {/* EVOLUCIÓN DIARIA: CURVA SUAVE CON RELLENO DEGRADADO MODERNO */}
+            {/* EVOLUCIÓN DIARIA: CURVA SUAVE CON BOTÓN VER AVANCE */}
             <div className="space-y-2.5 sm:space-y-3">
               <div className="bg-slate-200/80 text-[#0F172A] px-3.5 sm:px-4 py-2 rounded-lg font-extrabold text-xs sm:text-sm uppercase tracking-wider border border-slate-300">
                 EVOLUCIÓN DIARIA: PRESUPUESTO VS VENTA ({dateRangeLabel})
               </div>
 
               <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-sm">
-                <h3 className="text-center text-sm sm:text-lg font-extrabold text-slate-950 mb-3">
-                  Ppto vs Venta por día ($M) · {activeMonthName} {config.year}
-                </h3>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                  <h3 className="text-sm sm:text-lg font-extrabold text-slate-950">
+                    Ppto vs Venta por día ($M) · {activeMonthName} {config.year}
+                  </h3>
+                  <ChartReplayButton
+                    replay={salesReplay}
+                    monthShort={activeMonthShort}
+                    endDay={effectiveCutoffDay}
+                  />
+                </div>
                 <div className="h-72 sm:h-[400px] w-full">
                   <ResponsiveContainer width="100%" height="100%">
                     <AreaChart
-                      data={dailyAreaSalesData}
+                      data={salesChartPlotData}
                       margin={{
                         top: isMobile ? 14 : 28,
                         right: isMobile ? 10 : 20,
@@ -4260,7 +4348,7 @@ export default function App() {
                       <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
                       <XAxis
                         dataKey="dayLabel"
-                        interval={isMobile && dailyAreaSalesData.length > 10 ? 4 : 0}
+                        interval={isMobile && salesChartPlotData.length > 10 ? 4 : 0}
                         tick={{
                           fill: '#09090B',
                           fontSize: isMobile ? 10 : 11,
@@ -4268,6 +4356,7 @@ export default function App() {
                         }}
                       />
                       <YAxis
+                        domain={salesReplay.isActive ? salesYDomain : [0, 'auto']}
                         tickFormatter={(v) => `$${Math.round(v / 1_000_000)}M`}
                         tick={{
                           fill: '#09090B',
@@ -4306,6 +4395,7 @@ export default function App() {
                         strokeDasharray="5 4"
                         fill="url(#gradPptoArea)"
                         dot={false}
+                        isAnimationActive={!salesReplay.isActive}
                       />
                       <Area
                         type="monotone"
@@ -4315,6 +4405,7 @@ export default function App() {
                         strokeWidth={3}
                         fill="url(#gradSalesArea)"
                         connectNulls={false}
+                        isAnimationActive={!salesReplay.isActive}
                         dot={
                           isMobile
                             ? { r: 2.5, fill: '#0D9488', strokeWidth: 0 }
@@ -4514,7 +4605,7 @@ export default function App() {
               </div>
             </div>
 
-            {/* CURVAS DE TENDENCIA DIARIA */}
+            {/* CURVAS DE TENDENCIA DIARIA CON BOTÓN VER AVANCE */}
             <div className="space-y-3 sm:space-y-4">
               <div className="bg-slate-200/80 text-[#0F172A] px-3.5 sm:px-4 py-2 rounded-lg font-extrabold text-xs sm:text-sm uppercase tracking-wider border border-slate-300">
                 COMPORTAMIENTO DIARIO DE KPIs (CURVA DE TENDENCIA)
@@ -4523,20 +4614,29 @@ export default function App() {
               <div className="grid grid-cols-1 gap-4">
                 {/* 1. CONVERSIÓN (%) */}
                 <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-sm">
-                  <div className="flex flex-wrap items-center justify-center gap-2 mb-3">
-                    <h3 className="text-center text-sm sm:text-base font-extrabold text-slate-950">
-                      Tendencia diaria: Conversión (%)
-                    </h3>
-                    {!analytics.hasTrafficScope && (
-                      <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-700 border border-slate-300">
-                        FQ sin sensor de tráfico
-                      </span>
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="text-sm sm:text-base font-extrabold text-slate-950">
+                        Tendencia diaria: Conversión (%)
+                      </h3>
+                      {!analytics.hasTrafficScope && (
+                        <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-700 border border-slate-300">
+                          FQ sin sensor de tráfico
+                        </span>
+                      )}
+                    </div>
+                    {analytics.hasTrafficScope && (
+                      <ChartReplayButton
+                        replay={convReplay}
+                        monthShort={activeMonthShort}
+                        endDay={effectiveCutoffDay}
+                      />
                     )}
                   </div>
                   <div className="h-64 sm:h-80 w-full">
                     <ResponsiveContainer width="100%" height="100%">
                       <AreaChart
-                        data={dailyTrendData}
+                        data={convChartPlotData}
                         margin={{
                           top: isMobile ? 12 : 26,
                           right: isMobile ? 10 : 20,
@@ -4553,7 +4653,7 @@ export default function App() {
                         <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
                         <XAxis
                           dataKey="day"
-                          interval={isMobile && dailyTrendData.length > 10 ? 4 : 0}
+                          interval={isMobile && convChartPlotData.length > 10 ? 4 : 0}
                           tick={{
                             fill: '#09090B',
                             fontSize: isMobile ? 10 : 11,
@@ -4561,6 +4661,7 @@ export default function App() {
                           }}
                         />
                         <YAxis
+                          domain={convReplay.isActive ? convYDomain : [0, 'auto']}
                           tickFormatter={(v) => `${v}%`}
                           tick={{
                             fill: '#09090B',
@@ -4582,6 +4683,7 @@ export default function App() {
                           strokeWidth={3}
                           fill="url(#gradConvArea)"
                           connectNulls={false}
+                          isAnimationActive={!convReplay.isActive}
                           dot={
                             isMobile
                               ? { r: 2.5, fill: '#0F172A' }
@@ -4606,13 +4708,20 @@ export default function App() {
 
                 {/* 2. APF */}
                 <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-sm">
-                  <h3 className="text-center text-sm sm:text-base font-extrabold text-slate-950 mb-3">
-                    Tendencia diaria: APF (Artículos por factura)
-                  </h3>
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                    <h3 className="text-sm sm:text-base font-extrabold text-slate-950">
+                      Tendencia diaria: APF (Artículos por factura)
+                    </h3>
+                    <ChartReplayButton
+                      replay={apfReplay}
+                      monthShort={activeMonthShort}
+                      endDay={effectiveCutoffDay}
+                    />
+                  </div>
                   <div className="h-64 sm:h-80 w-full">
                     <ResponsiveContainer width="100%" height="100%">
                       <AreaChart
-                        data={dailyTrendData}
+                        data={apfChartPlotData}
                         margin={{
                           top: isMobile ? 12 : 26,
                           right: isMobile ? 10 : 20,
@@ -4629,7 +4738,7 @@ export default function App() {
                         <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
                         <XAxis
                           dataKey="day"
-                          interval={isMobile && dailyTrendData.length > 10 ? 4 : 0}
+                          interval={isMobile && apfChartPlotData.length > 10 ? 4 : 0}
                           tick={{
                             fill: '#09090B',
                             fontSize: isMobile ? 10 : 11,
@@ -4637,6 +4746,7 @@ export default function App() {
                           }}
                         />
                         <YAxis
+                          domain={apfReplay.isActive ? apfYDomain : [0, 'auto']}
                           tick={{
                             fill: '#09090B',
                             fontSize: isMobile ? 10 : 11,
@@ -4657,6 +4767,7 @@ export default function App() {
                           strokeWidth={3}
                           fill="url(#gradApfArea)"
                           connectNulls={false}
+                          isAnimationActive={!apfReplay.isActive}
                           dot={
                             isMobile
                               ? { r: 2.5, fill: '#0284C7' }
@@ -4681,13 +4792,20 @@ export default function App() {
 
                 {/* 3. PPF */}
                 <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-sm">
-                  <h3 className="text-center text-sm sm:text-base font-extrabold text-slate-950 mb-3">
-                    Tendencia diaria: PPF (Promedio por factura $)
-                  </h3>
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                    <h3 className="text-sm sm:text-base font-extrabold text-slate-950">
+                      Tendencia diaria: PPF (Promedio por factura $)
+                    </h3>
+                    <ChartReplayButton
+                      replay={ppfReplay}
+                      monthShort={activeMonthShort}
+                      endDay={effectiveCutoffDay}
+                    />
+                  </div>
                   <div className="h-64 sm:h-80 w-full">
                     <ResponsiveContainer width="100%" height="100%">
                       <AreaChart
-                        data={dailyTrendData}
+                        data={ppfChartPlotData}
                         margin={{
                           top: isMobile ? 12 : 26,
                           right: isMobile ? 10 : 20,
@@ -4704,7 +4822,7 @@ export default function App() {
                         <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
                         <XAxis
                           dataKey="day"
-                          interval={isMobile && dailyTrendData.length > 10 ? 4 : 0}
+                          interval={isMobile && ppfChartPlotData.length > 10 ? 4 : 0}
                           tick={{
                             fill: '#09090B',
                             fontSize: isMobile ? 10 : 11,
@@ -4712,6 +4830,7 @@ export default function App() {
                           }}
                         />
                         <YAxis
+                          domain={ppfReplay.isActive ? ppfYDomain : [0, 'auto']}
                           tickFormatter={(v) => `$${Math.round(v / 1000)}k`}
                           tick={{
                             fill: '#09090B',
@@ -4733,6 +4852,7 @@ export default function App() {
                           strokeWidth={3}
                           fill="url(#gradPpfArea)"
                           connectNulls={false}
+                          isAnimationActive={!ppfReplay.isActive}
                           dot={
                             isMobile
                               ? { r: 2.5, fill: '#4F46E5' }
@@ -5066,13 +5186,20 @@ export default function App() {
 
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                 <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-sm">
-                  <h3 className="text-center text-sm sm:text-base font-extrabold text-slate-950 mb-3">
-                    Venta diaria: este año vs año pasado ($)
-                  </h3>
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                    <h3 className="text-sm sm:text-base font-extrabold text-slate-950">
+                      Venta diaria: este año vs año pasado ($)
+                    </h3>
+                    <ChartReplayButton
+                      replay={yoyReplay}
+                      monthShort={activeMonthShort}
+                      endDay={effectiveCutoffDay}
+                    />
+                  </div>
                   <div className="h-72 sm:h-80 w-full">
                     <ResponsiveContainer width="100%" height="100%">
                       <AreaChart
-                        data={dailyAreaSalesData}
+                        data={yoyChartPlotData}
                         margin={{ top: 14, right: 12, left: isMobile ? -4 : 8, bottom: 12 }}
                       >
                         <defs>
@@ -5088,7 +5215,7 @@ export default function App() {
                         <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
                         <XAxis
                           dataKey="dayLabel"
-                          interval={isMobile && dailyAreaSalesData.length > 10 ? 4 : 1}
+                          interval={isMobile && yoyChartPlotData.length > 10 ? 4 : 1}
                           tick={{
                             fill: '#09090B',
                             fontSize: isMobile ? 10 : 11,
@@ -5096,6 +5223,7 @@ export default function App() {
                           }}
                         />
                         <YAxis
+                          domain={yoyReplay.isActive ? yoyYDomain : [0, 'auto']}
                           tickFormatter={(v) => `$${Math.round(v / 1_000_000)}M`}
                           tick={{
                             fill: '#09090B',
@@ -5120,6 +5248,7 @@ export default function App() {
                           fill="url(#gradYoYLY)"
                           connectNulls={false}
                           dot={false}
+                          isAnimationActive={!yoyReplay.isActive}
                         />
                         <Area
                           type="monotone"
@@ -5129,6 +5258,7 @@ export default function App() {
                           strokeWidth={2.8}
                           fill="url(#gradYoYCur)"
                           connectNulls={false}
+                          isAnimationActive={!yoyReplay.isActive}
                           dot={isMobile ? false : { r: 3, fill: '#0F172A' }}
                         />
                       </AreaChart>
@@ -5226,7 +5356,7 @@ export default function App() {
               </div>
             </div>
 
-            {/* DESEMPEÑO POR TIENDA */}
+            {/* DESEMPEÑO POR TIENDA + RANKING CON MODO CARRERA */}
             <div className="space-y-3 sm:space-y-4">
               <div className="bg-slate-200/80 text-[#0F172A] px-3.5 sm:px-4 py-2 rounded-lg font-extrabold text-xs sm:text-sm uppercase tracking-wider border border-slate-300">
                 DESEMPEÑO POR TIENDA · {activeCanalTitle} ({dateRangeLabel})
@@ -5394,9 +5524,17 @@ export default function App() {
 
               <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-sm sm:text-base font-extrabold text-slate-950">
-                    Ranking de tiendas por indicador
-                  </h3>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-sm sm:text-base font-extrabold text-slate-950">
+                      Ranking de tiendas por indicador
+                    </h3>
+                    <ChartReplayButton
+                      replay={rankingReplay}
+                      monthShort={activeMonthShort}
+                      endDay={effectiveCutoffDay}
+                      label="Ver carrera"
+                    />
+                  </div>
                   <div className="flex items-center gap-2">
                     <span className="text-xs font-extrabold text-slate-950">Indicador ►</span>
                     <div className="bg-sky-50 border border-sky-200 rounded-lg px-2.5 py-1">
@@ -5420,50 +5558,22 @@ export default function App() {
 
                 <div className="h-[420px] sm:h-[460px] w-full">
                   {(() => {
-                    const extractVal = (s) => {
-                      switch (rankingIndicator) {
-                        case 'sales':
-                          return Number((s.sales / 1_000_000).toFixed(2));
-                        case 'compliance':
-                          return Number(s.compliance.toFixed(1));
-                        case 'varSalesYoY':
-                          return Number(s.varSalesYoY.toFixed(1));
-                        case 'conversion':
-                          return s.conversion !== null
-                            ? Number(s.conversion.toFixed(1))
-                            : 0;
-                        case 'apf':
-                          return Number(s.apf.toFixed(2));
-                        case 'ppf':
-                          return Number((s.ppf / 1000).toFixed(1));
-                        case 'ppa':
-                          return Number((s.ppa / 1000).toFixed(1));
-                        case 'debt':
-                          return Number((s.debt / 1_000_000).toFixed(2));
-                        default:
-                          return 0;
-                      }
-                    };
-                    const baseRankingList =
-                      rankingIndicator === 'conversion'
-                        ? analytics.storesList.filter((s) => s.hasSensor)
-                        : analytics.storesList;
-
-                    const rankingData = [...baseRankingList]
-                      .map((s) => ({
-                        name: isMobile ? s.name : `[${s.canal}] ${s.name}`,
-                        valor: extractVal(s),
-                      }))
-                      .sort((a, b) => b.valor - a.valor);
-
-                    const isSignedMetric =
-                      rankingIndicator === 'debt' || rankingIndicator === 'varSalesYoY';
-                    const rankDomain = isSignedMetric
-                      ? getSignedDomain(
-                          rankingData.map((r) => r.valor),
-                          10
-                        )
-                      : [0, 'auto'];
+                    const {
+                      rows: rankingData,
+                      domain: rankDomain,
+                      isSignedMetric,
+                    } = computeRankingReplayData({
+                      visibleStores,
+                      recordsStores: records.stores,
+                      config,
+                      dailyAll: analytics.dailyAll,
+                      startDay: effectiveStartDay,
+                      activeEndDay: rankingReplay.activeEndDay,
+                      fullEndDay: effectiveCutoffDay,
+                      rankingIndicator,
+                      isMobile,
+                      isReplayActive: rankingReplay.isActive,
+                    });
 
                     return (
                       <ResponsiveContainer width="100%" height="100%">
@@ -5505,6 +5615,7 @@ export default function App() {
                             name={`Valor · ${rankingIndicator.toUpperCase()}`}
                             barSize={18}
                             radius={[4, 4, 4, 4]}
+                            animationDuration={rankingReplay.isActive ? 260 : 500}
                           >
                             {isSignedMetric ? (
                               <LabelList
@@ -5529,7 +5640,7 @@ export default function App() {
                             )}
                             {rankingData.map((row, idx) => (
                               <Cell
-                                key={idx}
+                                key={row.id || idx}
                                 fill={
                                   isSignedMetric
                                     ? row.valor < 0
