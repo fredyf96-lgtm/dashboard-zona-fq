@@ -2952,7 +2952,7 @@ export default function App() {
   const apfReplay = useChartReplay(effectiveStartDay, effectiveCutoffDay, 380);
   const ppfReplay = useChartReplay(effectiveStartDay, effectiveCutoffDay, 380);
   const yoyReplay = useChartReplay(effectiveStartDay, effectiveCutoffDay, 380);
-  const rankingReplay = useChartReplay(effectiveStartDay, effectiveCutoffDay, 550);
+  const rankingReplay = useChartReplay(effectiveStartDay, effectiveCutoffDay, 1550);
 
   const salesChartPlotData = useMemo(
     () =>
@@ -5615,7 +5615,7 @@ export default function App() {
                             name={`Valor · ${rankingIndicator.toUpperCase()}`}
                             barSize={18}
                             radius={[4, 4, 4, 4]}
-                            animationDuration={rankingReplay.isActive ? 260 : 500}
+                            animationDuration={rankingReplay.isActive ? 700 : 500}
                           >
                             {isSignedMetric ? (
                               <LabelList
