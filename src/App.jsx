@@ -2952,7 +2952,7 @@ export default function App() {
   const apfReplay = useChartReplay(effectiveStartDay, effectiveCutoffDay, 380);
   const ppfReplay = useChartReplay(effectiveStartDay, effectiveCutoffDay, 380);
   const yoyReplay = useChartReplay(effectiveStartDay, effectiveCutoffDay, 380);
-  const rankingReplay = useChartReplay(effectiveStartDay, effectiveCutoffDay, 1550);
+  const rankingReplay = useChartReplay(effectiveStartDay, effectiveCutoffDay, 2550);
 
   const salesChartPlotData = useMemo(
     () =>
