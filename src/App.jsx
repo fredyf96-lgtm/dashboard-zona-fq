@@ -7795,6 +7795,13 @@ export default function App() {
             </div>
           </div>
         )}
+      {/* MARCA DE AGUA DISCRETA Y ESTÉTICA */}
+      <footer className="max-w-[1440px] mx-auto px-4 pt-8 pb-4 text-center select-none">
+        <div className="inline-flex items-center gap-2.5 px-4 py-1.5 rounded-full border border-slate-200/80 bg-white/70 text-[10px] sm:text-[11px] font-extrabold tracking-[0.22em] uppercase text-slate-400">
+          <span className="w-1.5 h-1.5 rounded-full bg-[#0D9488]/60" />
+          <span>BY FABIAN FLOREZ · ZONA CENTRO 2</span>
+        </div>
+      </footer>
       </div>
     </div>
   );
